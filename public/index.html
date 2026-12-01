@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YoruMachi 夜街 — Japanese City Social Chat Game</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="gameCanvas"></canvas>
+
+    <header id="topHud" class="hidden">
+      <div class="hud-pill district-badge">
+        <span class="dot-live"></span>
+        <div>
+          <div id="zoneJp" class="jp-title">夜街駅前交差点</div>
+          <div id="zoneEn" class="en-subtitle">YoruMachi Station Crossing</div>
+        </div>
+      </div>
+
+      <div class="hud-actions">
+        <select id="landmarkSelect" class="hud-select" title="Fast travel to district">
+          <option value="">🗺️ Jump to District...</option>
+          <option value="station">🚉 Station Crossing</option>
+          <option value="yokocho">🏮 Omoide Lantern Alley</option>
+          <option value="shrine">⛩️ Sakura Shrine &amp; Koi Pond</option>
+          <option value="arcade">🎮 Konbini &amp; Arcade Plaza</option>
+        </select>
+
+        <button id="themeToggle" class="hud-btn" title="Switch atmosphere">🌙 Night</button>
+        <button id="soundToggle" class="hud-btn" title="Toggle UI sound">🔇 Sound</button>
+        <button id="citizensToggle" class="hud-btn">👥 Citizens (<span id="onlineCount">1</span>)</button>
+      </div>
+    </header>
+
+    <aside id="citizensDrawer" class="glass-panel hidden">
+      <div class="panel-header">
+        <span>Online Citizens</span>
+        <button id="closeCitizens" class="icon-btn" aria-label="Close">✕</button>
+      </div>
+      <div id="citizensList" class="citizens-list"></div>
+    </aside>
+
+    <div id="playerCard" class="glass-panel hidden">
+      <div class="player-card-head">
+        <strong id="cardPlayerName">Player</strong>
+        <button id="closeCard" class="icon-btn">✕</button>
+      </div>
+      <div id="cardPlayerMeta" class="player-card-meta"></div>
+      <div class="player-card-actions">
+        <button id="cardWhisperBtn" class="mini-btn primary">💬 Whisper</button>
+        <button id="cardWalkBtn" class="mini-btn">🚶 Walk Near</button>
+        <button id="cardWaveBtn" class="mini-btn">👋 Wave</button>
+      </div>
+    </div>
+
+    <div id="bottomLeft" class="hidden">
+      <div class="emote-bar glass-panel">
+        <button class="emote-btn" data-emote="wave" title="Wave">👋</button>
+        <button class="emote-btn" data-emote="heart" title="Heart">❤️</button>
+        <button class="emote-btn" data-emote="laugh" title="Laugh">😂</button>
+        <button class="emote-btn" data-emote="ramen" title="Ramen">🍜</button>
+        <button class="emote-btn" data-emote="tea" title="Matcha">🍵</button>
+        <button class="emote-btn" data-emote="sakura" title="Sakura">🌸</button>
+        <button class="emote-btn" data-emote="music" title="Music">🎵</button>
+        <button class="emote-btn" data-emote="sparkle" title="Sparkle">✨</button>
+      </div>
+      <div class="controls-hint glass-panel">
+        <span><kbd>WASD</kbd> / Click to Walk</span>
+        <span><kbd>Shift</kbd> Sprint</span>
+        <span><kbd>E</kbd> Sit / Vending / Shrine</span>
+        <span><kbd>Enter</kbd> Chat</span>
+      </div>
+    </div>
+
+    <div id="minimapWrap" class="glass-panel hidden">
+      <canvas id="minimapCanvas" width="176" height="120"></canvas>
+    </div>
+
+    <section id="chatPanel" class="glass-panel hidden">
+      <div class="chat-tabs">
+        <button class="chat-tab active" data-channel="nearby">📍 Nearby</button>
+        <button class="chat-tab" data-channel="all">🏙️ District</button>
+        <button class="chat-tab" data-channel="whisper">🔒 Whisper</button>
+      </div>
+
+      <div id="whisperBanner" class="whisper-banner hidden">
+        <span>Whispering to <strong id="whisperTargetName"></strong></span>
+        <button id="clearWhisper" class="icon-btn">✕</button>
+      </div>
+
+      <div id="chatMessages" class="chat-messages"></div>
+
+      <form id="chatForm" class="chat-form">
+        <input
+          id="chatInput"
+          type="text"
+          maxlength="240"
+          placeholder="Say hi nearby... (or /w @name msg)"
+          autocomplete="off"
+        />
+        <button type="submit" class="send-btn">Send</button>
+      </form>
+    </section>
+
+    <div id="joinOverlay">
+      <div class="join-card glass-panel">
+        <div class="join-hero">
+          <div class="join-badge">夜街 • YORUMACHI ONLINE</div>
+          <h1>Enter the Japanese City</h1>
+          <p>Create your character, explore Shibuya Crossing, Omoide Ramen Alley &amp; Sakura Shrine, and chat live with other players.</p>
+        </div>
+
+        <div class="join-body">
+          <div class="preview-box">
+            <canvas id="previewCanvas" width="160" height="170"></canvas>
+            <div class="preview-caption">Live Avatar Preview</div>
+          </div>
+
+          <form id="joinForm" class="join-form">
+            <label>
+              Character Name
+              <input id="nameInput" type="text" maxlength="18" placeholder="e.g. Haruka" required />
+            </label>
+
+            <div class="form-row">
+              <label>
+                Outfit Style
+                <select id="outfitSelect">
+                  <option value="hoodie">Street Hoodie</option>
+                  <option value="seifuku">School Uniform</option>
+                  <option value="yukata">Festival Yukata</option>
+                  <option value="techwear">Shibuya Techwear</option>
+                  <option value="cafe">Kissaten Apron</option>
+                  <option value="shrine">Shrine Hakama</option>
+                </select>
+              </label>
+
+              <label>
+                Hair Style
+                <select id="hairSelect">
+                  <option value="short">Short</option>
+                  <option value="bob">Classic Bob</option>
+                  <option value="long">Long</option>
+                  <option value="spiky">Spiky</option>
+                  <option value="ponytail">Ponytail</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="form-row">
+              <label>
+                Accessory
+                <select id="accessorySelect">
+                  <option value="headphones">Headphones</option>
+                  <option value="catears">Neko Ears</option>
+                  <option value="kitsune">Kitsune Mask</option>
+                  <option value="glasses">Glasses</option>
+                  <option value="ribbon">Ribbon</option>
+                  <option value="none">None</option>
+                </select>
+              </label>
+
+              <label>
+                Status Mood
+                <input id="statusInput" type="text" maxlength="30" placeholder="Chilling in Tokyo" />
+              </label>
+            </div>
+
+            <div class="form-row colors-row">
+              <label>
+                Hair Color
+                <input id="hairColorInput" type="color" value="#1e293b" />
+              </label>
+              <label>
+                Accent Color
+                <input id="accentColorInput" type="color" value="#f472b6" />
+              </label>
+            </div>
+
+            <button type="submit" class="enter-btn">Enter YoruMachi 🏮</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/world-data.js"></script>
+  <script src="/js/world.js"></script>
+  <script src="/js/character.js"></script>
+  <script src="/js/audio.js"></script>
+  <script src="/js/game.js"></script>
+</body>
+</html>

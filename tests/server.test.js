@@ -1,0 +1,190 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createGameServer } = require('../server');
+const WorldData = require('../lib/world-data');
+
+function connectClient(port) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    const queue = [];
+    const waiters = [];
+
+    ws.addEventListener('message', (event) => {
+      const msg = JSON.parse(event.data);
+      if (waiters.length > 0) {
+        const idx = waiters.findIndex((w) => w.predicate(msg));
+        if (idx !== -1) {
+          const [waiter] = waiters.splice(idx, 1);
+          clearTimeout(waiter.timer);
+          waiter.resolve(msg);
+          return;
+        }
+      }
+      queue.push(msg);
+    });
+
+    ws.addEventListener('open', () => {
+      resolve({
+        ws,
+        send(obj) {
+          ws.send(JSON.stringify(obj));
+        },
+        waitFor(predicate, timeoutMs = 2000, label = 'WebSocket message') {
+          const queuedIdx = queue.findIndex(predicate);
+          if (queuedIdx !== -1) {
+            return Promise.resolve(queue.splice(queuedIdx, 1)[0]);
+          }
+          return new Promise((res, rej) => {
+            const timer = setTimeout(() => {
+              const i = waiters.findIndex((w) => w.resolve === res);
+              if (i !== -1) waiters.splice(i, 1);
+              rej(new Error(`Timed out waiting for: ${label}`));
+            }, timeoutMs);
+            waiters.push({ predicate, resolve: res, timer });
+          });
+        },
+        collectDuring(ms) {
+          queue.length = 0;
+          return new Promise((res) => {
+            setTimeout(() => res(queue.splice(0)), ms);
+          });
+        },
+        close() {
+          ws.close();
+        }
+      });
+    });
+
+    ws.addEventListener('error', (err) => reject(err));
+  });
+}
+
+test('HTTP endpoints serve game shell, world-data, and health', async () => {
+  const game = createGameServer();
+  await new Promise((resolve) => game.httpServer.listen(0, '127.0.0.1', resolve));
+  const { port } = game.httpServer.address();
+
+  try {
+    const healthRes = await fetch(`http://127.0.0.1:${port}/health`);
+    assert.equal(healthRes.status, 200);
+    const health = await healthRes.json();
+    assert.equal(health.ok, true);
+    assert.equal(health.playersOnline, 0);
+
+    const indexRes = await fetch(`http://127.0.0.1:${port}/`);
+    assert.equal(indexRes.status, 200);
+    const html = await indexRes.text();
+    assert.match(html, /YoruMachi/);
+
+    const worldRes = await fetch(`http://127.0.0.1:${port}/js/world-data.js`);
+    assert.equal(worldRes.status, 200);
+    const js = await worldRes.text();
+    assert.match(js, /WORLD_WIDTH/);
+  } finally {
+    await game.close();
+  }
+});
+
+test('Multi-user join, nearby chat, district chat, whisper, emotes, and seat interaction', async () => {
+  const game = createGameServer();
+  await new Promise((resolve) => game.httpServer.listen(0, '127.0.0.1', resolve));
+  const { port } = game.httpServer.address();
+
+  const alice = await connectClient(port);
+  const bob = await connectClient(port);
+  const ken = await connectClient(port);
+
+  try {
+    // 1. Join three users (Alice, Bob, and duplicate name Alice -> Alice#2)
+    alice.send({ type: 'join', name: 'Alice', outfit: 'hoodie', accentColor: '#f472b6' });
+    const wAlice = await alice.waitFor((m) => m.type === 'welcome');
+    assert.ok(wAlice.selfId);
+    assert.equal(wAlice.players.length, 1);
+
+    bob.send({ type: 'join', name: 'Bob', outfit: 'yukata', accentColor: '#38bdf8' });
+    const wBob = await bob.waitFor((m) => m.type === 'welcome');
+    assert.equal(wBob.players.length, 2);
+    await alice.waitFor((m) => m.type === 'player_joined' && m.player.name === 'Bob');
+
+    ken.send({ type: 'join', name: 'Alice', outfit: 'techwear' });
+    const wKen = await ken.waitFor((m) => m.type === 'welcome');
+    const kenSelf = wKen.players.find((p) => p.id === wKen.selfId);
+    assert.equal(kenSelf.name, 'Alice#2');
+
+    // 2. Teleport Alice and Bob to Station Crossing, Ken to Arcade Plaza (far away)
+    alice.send({ type: 'teleport', district: 'station' });
+    bob.send({ type: 'teleport', district: 'station' });
+    ken.send({ type: 'teleport', district: 'arcade' });
+
+    await bob.waitFor((m) => m.type === 'player_moved' && m.id === wAlice.selfId && m.x === 520);
+    await alice.waitFor((m) => m.type === 'player_moved' && m.id === wBob.selfId && m.x === 520);
+    await alice.waitFor((m) => m.type === 'player_moved' && m.id === wKen.selfId && m.x === 1450);
+
+    // 3. Nearby chat: Alice -> Bob receives it, Ken (far away) does not
+    const kenInboxPromise = ken.collectDuring(180);
+    alice.send({ type: 'chat', channel: 'nearby', text: 'Konnichiwa Bob!' });
+
+    const bobReceived = await bob.waitFor((m) => m.type === 'chat' && m.text === 'Konnichiwa Bob!');
+    assert.equal(bobReceived.senderName, 'Alice');
+    assert.equal(bobReceived.channel, 'nearby');
+
+    const kenMessages = await kenInboxPromise;
+    assert.equal(
+      kenMessages.some((m) => m.type === 'chat' && m.text === 'Konnichiwa Bob!'),
+      false
+    );
+
+    // 4. District ('all') chat: everyone including Ken receives it
+    bob.send({ type: 'chat', channel: 'all', text: 'Ramen party in Yokocho!' });
+    const kenAll = await ken.waitFor((m) => m.type === 'chat' && m.text === 'Ramen party in Yokocho!');
+    assert.equal(kenAll.channel, 'all');
+
+    // 5. Private whisper via /w @Bob: Alice & Bob receive, Ken does not
+    const kenWhisperCheck = ken.collectDuring(180);
+    alice.send({ type: 'chat', channel: 'nearby', text: '/w @Bob Secret shrine meet?' });
+
+    const bobWhisper = await bob.waitFor((m) => m.type === 'chat' && m.channel === 'whisper');
+    assert.equal(bobWhisper.text, 'Secret shrine meet?');
+    assert.equal(bobWhisper.targetId, wBob.selfId);
+
+    const kenWhisperInbox = await kenWhisperCheck;
+    assert.equal(
+      kenWhisperInbox.some((m) => m.type === 'chat' && m.channel === 'whisper'),
+      false
+    );
+
+    // 6. Emote & typing broadcast
+    alice.send({ type: 'typing', typing: true });
+    const bobSeesTyping = await bob.waitFor((m) => m.type === 'player_typing' && m.id === wAlice.selfId);
+    assert.equal(bobSeesTyping.typing, true);
+
+    alice.send({ type: 'emote', emote: 'ramen' });
+    const bobSeesEmote = await bob.waitFor((m) => m.type === 'player_emote' && m.id === wAlice.selfId);
+    assert.equal(bobSeesEmote.emote, 'ramen');
+
+    // 7. Seat occupancy & disconnect cleanup
+    alice.send({ type: 'teleport', district: 'yokocho' });
+    await alice.waitFor((m) => m.type === 'player_moved' && m.id === wAlice.selfId && m.x === 1320);
+
+    alice.send({ type: 'interact', targetId: 'stool_1' });
+    const seatTaken = await bob.waitFor((m) => m.type === 'seat_update' && m.seatId === 'stool_1');
+    assert.equal(seatTaken.playerId, wAlice.selfId);
+
+    // Disconnecting Alice frees stool_1 and notifies Bob
+    alice.close();
+    const seatFreed = await bob.waitFor((m) => m.type === 'seat_update' && m.seatId === 'stool_1' && m.playerId === null);
+    assert.equal(seatFreed.playerId, null);
+    await bob.waitFor((m) => m.type === 'player_left' && m.id === wAlice.selfId);
+  } finally {
+    alice.close();
+    bob.close();
+    ken.close();
+    await game.close();
+  }
+});
+
+test('WorldData collision resolution keeps characters out of buildings', () => {
+  // Inside station building (x: 80..540, y: 60..270)
+  const resolved = WorldData.resolveCollisions(300, 260);
+  assert.ok(resolved.y >= 270 + WorldData.PLAYER_RADIUS - 0.01);
+});
