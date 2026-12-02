@@ -40,7 +40,6 @@
         ? root.WorldRenderer.getGroundHeight(c.x, c.y)
         : 0;
 
-    const isSitting = Boolean(c.sittingOn);
     const vehicle = !isSitting && c.vehicle && c.vehicle !== 'none' ? c.vehicle : null;
     const isCar = vehicle === 'car' || vehicle === 'police_car';
     const isBike = vehicle === 'bike' || vehicle === 'police_bike';
@@ -98,10 +97,17 @@
       });
     }
 
+    const isKid = c.ageGroup === 'kid';
+    const isFemale = c.gender === 'female';
+    const kY = isKid ? 0.72 : 1.0;
+    const kXZ = isKid ? 0.78 : 1.0;
+
     function part(mesh, lx, ly, lz, sx, sy, sz, color, extra = {}) {
-      const wx = cx + lx * cosY + lz * sinY;
-      const wz = cz - lx * sinY + lz * cosY;
-      const wy = bodyBaseY + ly;
+      const sLx = lx * kXZ;
+      const sLz = lz * kXZ;
+      const wx = cx + sLx * cosY + sLz * sinY;
+      const wz = cz - sLx * sinY + sLz * cosY;
+      const wy = bodyBaseY + ly * kY;
       gl3d.drawMesh(mesh, {
         x: wx,
         y: wy,
@@ -109,9 +115,9 @@
         rx: extra.rx || 0,
         ry: yaw + (extra.ry || 0),
         rz: extra.rz || 0,
-        sx,
-        sy,
-        sz,
+        sx: sx * kXZ,
+        sy: sy * kY,
+        sz: sz * kXZ,
         color,
         emissive: extra.emissive,
         emissiveIntensity: extra.emissiveIntensity,
@@ -237,8 +243,11 @@
       doctor: '#f8fafc',
       vendor: '#b45309',
       parcel: '#1e293b',
-      ranger: '#065f46'
+      ranger: '#065f46',
+      worker: '#1e293b'
     }[c.outfit] || c.accentColor || '#f472b6';
+
+    const torsoW = isFemale ? 14.5 : 16.5;
 
     if (c.outfit === 'shrine') {
       // White top + wide crimson hakama skirt
@@ -251,7 +260,15 @@
       // Collar wrap
       part('box', 0, 22.5, 4.5, 7, 5, 2.5, '#fde68a');
     } else {
-      part('box', 0, 17.5, 0, 16, 15, 10.5, outfitPrimary);
+      part('box', 0, 17.5, 0, torsoW, 15, 10.5, outfitPrimary);
+      if (isFemale && (c.outfit === 'hoodie' || c.outfit === 'cafe' || c.outfit === 'seifuku')) {
+        part('cylinder', 0, 10.2, 0, 17.2, 4.5, 12, outfitPrimary);
+      }
+
+      // Kid school randoseru backpack
+      if (isKid) {
+        part('box', 0, 18.5, -7.2, 11.5, 12, 5.2, c.accentColor || '#ef4444', { spec: 0.25 });
+      }
 
       if (c.outfit === 'hoodie') {
         // Hood folded behind neck
@@ -295,6 +312,12 @@
         // Park Inspector sash & gold emblem
         part('box', 0, 18.2, 5.4, 16.2, 2.6, 1.4, '#34d399', { emissive: '#10b981', emissiveIntensity: 0.25 });
         part('box', 4.0, 21.0, 5.5, 3.0, 3.0, 1.0, '#fde047');
+      } else if (c.outfit === 'worker') {
+        // High-visibility safety vest with reflective stripes
+        const vestCol = c.accentColor || '#f59e0b';
+        part('box', 0, 18.0, 0, torsoW + 0.8, 12.5, 11.2, vestCol);
+        part('box', 0, 15.0, 5.8, torsoW + 1.0, 2.0, 0.8, '#e2e8f0', { emissive: '#e2e8f0', emissiveIntensity: 0.25 });
+        part('box', 0, 15.0, -5.8, torsoW + 1.0, 2.0, 0.8, '#e2e8f0');
       }
     }
 
@@ -315,6 +338,17 @@
     if (holdingBox) {
       part('box', 0, 15.5, 9.8, 12, 9.5, 10, '#d97706', { spec: 0.1 });
       part('box', 0, 15.5, 9.8, 12.3, 1.8, 10.3, '#fef3c7');
+    }
+
+    // Animated 3D Worker Tools (Street Sweeper Broom / Technician Wrench)
+    if (c.workAction === 'sweep') {
+      const sweepAng = Math.sin(timeSec * 8 + (c.x || 0)) * 0.4;
+      part('cylinder', 10.5, 11.5, 6.5, 2.0, 26, 2.0, '#b45309', { rx: 0.55, rz: sweepAng });
+      part('box', 10.5 + sweepAng * 8, 2.5, 13.5, 10.5, 4.2, 4.2, '#fde047', { ry: sweepAng });
+    } else if (c.workAction === 'repair') {
+      const workAng = !isMoving ? Math.sin(timeSec * 9 + (c.x || 0)) * 0.45 : 0;
+      part('box', 11.2, 13.5, 6.2, 2.2, 11, 2.2, '#cbd5e1', { rx: 1.1 + workAng, spec: 0.7 });
+      part('box', 11.2, 15.5, 10.5, 4.8, 3.5, 3.5, '#94a3b8', { rx: workAng, spec: 0.7 });
     }
 
     // Held vending drink in right hand
@@ -402,18 +436,26 @@
       // Courier delivery cap
       part('sphere', 0, 39.2, -0.5, 20.6, 10, 20.6, '#1e293b', { spec: 0.25 });
       part('box', 0, 38.6, 9.2, 14.5, 1.6, 6.5, '#eab308', { spec: 0.3 });
+    } else if (c.accessory === 'hardhat') {
+      // Yellow safety helmet for sweepers & technicians
+      part('sphere', 0, 39.8, -0.2, 21.8, 12, 21.8, '#facc15', { spec: 0.45 });
+      part('cylinder', 0, 37.6, 0.8, 22.8, 2.0, 23.6, '#eab308', { spec: 0.4 });
     }
   }
 
   function formatNpcBadge(c) {
     if (!c.isNpc) return c.name;
     const icons = {
-      police: c.vehicle ? '🚓' : '👮',
+      police: c.vehicle && c.vehicle !== 'none' ? '🚓' : '👮',
       doctor: '🩺',
       vendor: '🍢',
       market_vendor: c.sellItem || '🛒',
       parcel: '📦',
       ranger: '🌿',
+      sweeper: '🧹',
+      technician: '🔧',
+      kid: '🧒',
+      civilian: '🧑',
       chef: '🍜',
       shrine: '⛩️',
       arcade: '🎮',

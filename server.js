@@ -33,7 +33,8 @@ const VALID_OUTFITS = new Set([
   'doctor',
   'vendor',
   'parcel',
-  'ranger'
+  'ranger',
+  'worker'
 ]);
 const VALID_HAIR = new Set(['short', 'bob', 'long', 'spiky', 'ponytail']);
 const VALID_ACCESSORIES = new Set([
@@ -45,8 +46,11 @@ const VALID_ACCESSORIES = new Set([
   'headband',
   'ribbon',
   'police_cap',
-  'parcel_cap'
+  'parcel_cap',
+  'hardhat'
 ]);
+const VALID_GENDERS = new Set(['male', 'female']);
+const VALID_AGE_GROUPS = new Set(['adult', 'kid']);
 const VALID_DIRS = new Set(['up', 'down', 'left', 'right']);
 const VALID_EMOTES = new Set(['wave', 'heart', 'laugh', 'ramen', 'tea', 'sakura', 'music', 'sparkle']);
 const VALID_VEHICLES = new Set(['none', 'bicycle', 'bike', 'car', 'police_car', 'police_bike']);
@@ -101,6 +105,10 @@ function createGameServer(options = {}) {
       name: n.name,
       role: n.role,
       roleType: n.roleType || 'npc',
+      botGroup: n.botGroup || 'service',
+      gender: n.gender || 'male',
+      ageGroup: n.ageGroup || 'adult',
+      workAction: n.workAction || null,
       x: Math.round(n.x * 10) / 10,
       y: Math.round(n.y * 10) / 10,
       dir: n.dir,
@@ -142,7 +150,9 @@ function createGameServer(options = {}) {
       itemBadge: p.itemBadge || null,
       status: p.status || '',
       civicScore: p.civicScore,
-      vehicle: p.vehicle || 'none'
+      vehicle: p.vehicle || 'none',
+      gender: p.gender || 'female',
+      ageGroup: p.ageGroup || 'adult'
     };
   }
 
@@ -203,6 +213,8 @@ function createGameServer(options = {}) {
       itemBadge: null,
       status: sanitizeText(msg.status, 36),
       vehicle: VALID_VEHICLES.has(msg.vehicle) ? msg.vehicle : 'none',
+      gender: VALID_GENDERS.has(msg.gender) ? msg.gender : 'female',
+      ageGroup: VALID_AGE_GROUPS.has(msg.ageGroup) ? msg.ageGroup : 'adult',
       civicScore: 100,
       sprinting: false,
       lastMovedAt: Date.now(),
@@ -935,18 +947,24 @@ function createGameServer(options = {}) {
     return false;
   }
 
-  const SIM_DT = 0.14;
+  const SIM_DT = 0.18;
   const simInterval = setInterval(() => {
     const now = Date.now();
     const traffic = WorldData.getTrafficState(now);
-    let anyMoved = false;
+    const syncedNpcs = [];
 
     for (const npc of npcs) {
       if (!npc.patrol || npc.patrol.length === 0) continue;
       if (now < npc.waitUntil) {
         if (npc.moving) {
           npc.moving = false;
-          anyMoved = true;
+          syncedNpcs.push({
+            id: npc.id,
+            x: Math.round(npc.x * 10) / 10,
+            y: Math.round(npc.y * 10) / 10,
+            dir: npc.dir,
+            moving: false
+          });
         }
         continue;
       }
@@ -959,8 +977,14 @@ function createGameServer(options = {}) {
       if (dist < 6) {
         npc.patrolIndex = (npc.patrolIndex + 1) % npc.patrol.length;
         npc.moving = false;
-        npc.waitUntil = now + 1400;
-        anyMoved = true;
+        npc.waitUntil = now + (npc.workPauseMs || 1400);
+        syncedNpcs.push({
+          id: npc.id,
+          x: Math.round(npc.x * 10) / 10,
+          y: Math.round(npc.y * 10) / 10,
+          dir: npc.dir,
+          moving: false
+        });
         continue;
       }
 
@@ -971,7 +995,13 @@ function createGameServer(options = {}) {
       if (shouldNpcWaitForTraffic(npc, nx, ny, traffic)) {
         if (npc.moving) {
           npc.moving = false;
-          anyMoved = true;
+          syncedNpcs.push({
+            id: npc.id,
+            x: Math.round(npc.x * 10) / 10,
+            y: Math.round(npc.y * 10) / 10,
+            dir: npc.dir,
+            moving: false
+          });
         }
         continue;
       }
@@ -981,22 +1011,20 @@ function createGameServer(options = {}) {
       npc.moving = true;
       npc.dir =
         Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up';
-      anyMoved = true;
+      syncedNpcs.push({
+        id: npc.id,
+        x: Math.round(npc.x * 10) / 10,
+        y: Math.round(npc.y * 10) / 10,
+        dir: npc.dir,
+        moving: true
+      });
     }
 
     if (players.size > 0) {
-      if (anyMoved) {
+      if (syncedNpcs.length > 0) {
         broadcast({
           type: 'npcs_sync',
-          npcs: npcs
-            .filter((n) => n.patrol)
-            .map((n) => ({
-              id: n.id,
-              x: Math.round(n.x * 10) / 10,
-              y: Math.round(n.y * 10) / 10,
-              dir: n.dir,
-              moving: n.moving
-            }))
+          npcs: syncedNpcs
         });
       }
 
