@@ -145,10 +145,22 @@
           </div>
 
           <form id="joinForm" class="join-form">
-            <label>
-              Character Name
-              <input id="nameInput" type="text" maxlength="18" placeholder="e.g. Haruka" required />
-            </label>
+            <div class="form-row">
+              <label>
+                Character Name
+                <input id="nameInput" type="text" maxlength="18" placeholder="e.g. Haruka" required />
+              </label>
+
+              <label>
+                Character Type
+                <select id="characterTypeSelect">
+                  <option value="female_adult">Female</option>
+                  <option value="male_adult">Male</option>
+                  <option value="female_kid">Kid (Girl)</option>
+                  <option value="male_kid">Kid (Boy)</option>
+                </select>
+              </label>
+            </div>
 
             <div class="form-row">
               <label>
@@ -165,6 +177,7 @@
                   <option value="vendor">Street Vendor</option>
                   <option value="parcel">Parcel Courier</option>
                   <option value="ranger">Park Inspector</option>
+                  <option value="worker">City Worker / Sweeper</option>
                 </select>
               </label>
 
@@ -191,6 +204,7 @@
                   <option value="ribbon">Ribbon</option>
                   <option value="police_cap">Police Cap</option>
                   <option value="parcel_cap">Courier Cap</option>
+                  <option value="hardhat">Safety Hardhat</option>
                   <option value="none">None</option>
                 </select>
               </label>

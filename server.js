@@ -1045,7 +1045,7 @@ function createGameServer(options = {}) {
         }
       }
     }
-  }, 140);
+  }, 180);
   simInterval.unref();
 
   // Periodic keepalive ping

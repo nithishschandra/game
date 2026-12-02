@@ -45,6 +45,7 @@
   const joinOverlay = document.getElementById('joinOverlay');
   const joinForm = document.getElementById('joinForm');
   const nameInput = document.getElementById('nameInput');
+  const characterTypeSelect = document.getElementById('characterTypeSelect');
   const outfitSelect = document.getElementById('outfitSelect');
   const hairSelect = document.getElementById('hairSelect');
   const accessorySelect = document.getElementById('accessorySelect');
@@ -175,9 +176,12 @@
         emissiveIntensity: 0.75
       });
 
+      const [selGender, selAge] = (characterTypeSelect ? characterTypeSelect.value : 'female_adult').split('_');
       const previewChar = {
         id: 'preview',
         name: nameInput.value.trim() || 'Traveler',
+        gender: selGender || 'female',
+        ageGroup: selAge || 'adult',
         outfit: outfitSelect.value,
         hairStyle: hairSelect.value,
         hairColor: hairColorInput.value,
@@ -657,8 +661,11 @@
   // Event Listeners
   joinForm.addEventListener('submit', (e) => {
     e.preventDefault();
+    const [selGender, selAge] = (characterTypeSelect ? characterTypeSelect.value : 'female_adult').split('_');
     const profile = {
       name: nameInput.value.trim() || 'Traveler',
+      gender: selGender || 'female',
+      ageGroup: selAge || 'adult',
       outfit: outfitSelect.value,
       hairStyle: hairSelect.value,
       hairColor: hairColorInput.value,

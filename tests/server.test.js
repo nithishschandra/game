@@ -310,3 +310,27 @@ test('Users and Police can switch between cars, bikes, bicycles, and police vehi
     await game.close();
   }
 });
+
+test('110 autonomous bots include 20 police, 20 workers, 30 shopkeepers, 40 civilians (male, female, kids)', () => {
+  const policeBots = WorldData.NPCS.filter((n) => n.botGroup === 'police');
+  const workerBots = WorldData.NPCS.filter((n) => n.botGroup === 'worker');
+  const shopBots = WorldData.NPCS.filter((n) => n.botGroup === 'shopkeeper');
+  const civBots = WorldData.NPCS.filter((n) => n.botGroup === 'civilian');
+
+  assert.equal(policeBots.length, 20);
+  assert.equal(workerBots.length, 20);
+  assert.equal(shopBots.length, 30);
+  assert.equal(civBots.length, 40);
+
+  const sweepers = workerBots.filter((b) => b.workAction === 'sweep');
+  const techs = workerBots.filter((b) => b.workAction === 'repair');
+  assert.equal(sweepers.length, 10);
+  assert.equal(techs.length, 10);
+
+  const males = WorldData.NPCS.filter((n) => n.gender === 'male');
+  const females = WorldData.NPCS.filter((n) => n.gender === 'female');
+  const kids = WorldData.NPCS.filter((n) => n.ageGroup === 'kid');
+  assert.ok(males.length >= 20, 'Expected male characters');
+  assert.ok(females.length >= 20, 'Expected female characters');
+  assert.equal(kids.length, 12, 'Expected 12 kid characters');
+});
