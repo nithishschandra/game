@@ -4,6 +4,7 @@
     WORLD_HEIGHT,
     CITY_RULES,
     ZONES,
+    STREETS,
     BUILDINGS,
     INTERACTABLES,
     TREES,
@@ -1013,22 +1014,31 @@
     gl3d.beginFrame(w, h, camEye, camLook, 44, env);
 
     // Ground, roads, sidewalks, crosswalks, traffic lights, streetlamps
-    drawGround(gl3d, timeSec, themeName);
+    drawGround(gl3d, timeSec, themeName, camTargetX, camTargetZ);
 
     const me = players.get(selfId);
     const nearestSpot = getNearestInteractable(me);
+    const inView = (x, y, padX = 1650, padZ = 1450) =>
+      Math.abs(x - camTargetX) <= padX && Math.abs(y - camTargetZ) <= padZ;
 
-    // Solid buildings first, koi pond after (water translucency)
+    // Solid buildings first, koi pond after (water translucency), culled to camera window
     for (const b of BUILDINGS) {
-      if (b.type !== 'pond') drawBuilding(gl3d, b, timeSec, themeName);
+      if (b.type === 'pond') continue;
+      if (!inView(b.x + b.w * 0.5, b.y + b.h * 0.5, 1800, 1600)) continue;
+      drawBuilding(gl3d, b, timeSec, themeName);
     }
     for (const b of BUILDINGS) {
-      if (b.type === 'pond') drawBuilding(gl3d, b, timeSec, themeName);
+      if (b.type !== 'pond') continue;
+      if (!inView(b.x + b.w * 0.5, b.y + b.h * 0.5, 1800, 1600)) continue;
+      drawBuilding(gl3d, b, timeSec, themeName);
     }
 
-    drawToriiGate(gl3d);
+    if (inView(330, 1135)) {
+      drawToriiGate(gl3d);
+    }
 
     for (const spot of INTERACTABLES) {
+      if (!inView(spot.x, spot.y)) continue;
       drawInteractable(
         gl3d,
         spot,
@@ -1040,21 +1050,26 @@
     }
 
     for (const t of TREES) {
+      if (!inView(t.x, t.y)) continue;
       drawTree(gl3d, t, timeSec);
     }
 
     for (const [, npc] of npcs) {
+      if (!inView(npc.x, npc.y)) continue;
       drawCharacter(gl3d, npc, timeSec, false, false);
     }
 
     for (const [id, p] of players) {
+      if (!inView(p.x, p.y)) continue;
       drawCharacter(gl3d, p, timeSec, id === selfId, id === selectedPlayerId);
     }
 
-    drawOverheadLanterns(gl3d, timeSec, themeName);
-    drawTrainOverpass(gl3d, timeSec, themeName);
+    if (inView(1460, 340)) {
+      drawOverheadLanterns(gl3d, timeSec, themeName);
+    }
+    drawTrainOverpass(gl3d, timeSec, themeName, camTargetX, camTargetZ);
     drawWalkTarget(gl3d, walkTarget, timeSec);
-    drawSakuraPetals(gl3d, dt, timeSec);
+    drawSakuraPetals(gl3d, dt, timeSec, camTargetX, camTargetZ);
 
     // Crisp 2D HUD overlay for projected nameplates, speech bubbles, emotes & [E] prompts
     overlayCtx.clearRect(0, 0, w, h);
@@ -1122,10 +1137,16 @@
       minimapCtx.fillRect(z.x * sx, z.y * sy, z.w * sx, z.h * sy);
     });
 
-    // Buildings
-    minimapCtx.fillStyle = 'rgba(148, 163, 184, 0.45)';
+    // 20 Streets (Main Streets highlighted)
+    for (const st of STREETS) {
+      minimapCtx.fillStyle = st.isMain ? 'rgba(250, 204, 21, 0.35)' : 'rgba(15, 23, 42, 0.72)';
+      minimapCtx.fillRect(st.x * sx, st.y * sy, Math.max(1, st.w * sx), Math.max(1, st.h * sy));
+    }
+
+    // Buildings (112 total)
+    minimapCtx.fillStyle = 'rgba(148, 163, 184, 0.52)';
     for (const b of BUILDINGS) {
-      minimapCtx.fillRect(b.x * sx, b.y * sy, b.w * sx, b.h * sy);
+      minimapCtx.fillRect(b.x * sx, b.y * sy, Math.max(1.5, b.w * sx), Math.max(1.5, b.h * sy));
     }
 
     // NPCs

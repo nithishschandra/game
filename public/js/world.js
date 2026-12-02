@@ -1,10 +1,11 @@
 (function (root) {
-  const { WORLD_WIDTH, WORLD_HEIGHT, BUILDINGS, INTERACTABLES, TREES } = root.WorldData;
+  const { WORLD_WIDTH, WORLD_HEIGHT, STREETS, CONNECTOR_STREETS, BUILDINGS, INTERACTABLES, TREES } =
+    root.WorldData;
 
-  // Static sakura petals in 3D space
+  // Static sakura petals in a camera-local wrapped space so density stays lush across the huge map
   const PETALS = Array.from({ length: 110 }, (_, i) => ({
-    x: (i * 197) % WORLD_WIDTH,
-    y: (i * 313) % WORLD_HEIGHT,
+    x: (i * 197) % 2400,
+    y: (i * 313) % 1800,
     h: 18 + ((i * 53) % 95),
     vx: 18 + (i % 5) * 6,
     vy: 14 + (i % 4) * 5,
@@ -88,15 +89,14 @@
   }
 
   function getGroundHeight(x, y) {
-    // Roads are sunken at 0.0; sidewalks/alleys/park sit at 2.5
-    if (y >= 665 && y <= 795) return 0.0;
-    if (x >= 540 && x <= 710 && y >= 360 && y <= 800) return 0.0;
-    if (x >= 1040 && x <= 1150) return 0.0;
-
-    if (x >= 24 && x <= 1040 && y >= 24 && y <= 362) return 2.5;
-    if (x >= 1150 && x <= 2165 && y >= 30 && y <= 665) return 2.5;
-    if (x >= 35 && x <= 1040 && y >= 795 && y <= 1460) return 2.5;
-    if (x >= 1150 && x <= 2160 && y >= 795 && y <= 1455) return 2.5;
+    // Roads are sunken at 0.0; city block sidewalks/alleys/parks sit at 2.5
+    for (const st of STREETS) {
+      if (x >= st.x && x <= st.x + st.w && y >= st.y && y <= st.y + st.h) return 0.0;
+    }
+    for (const st of CONNECTOR_STREETS) {
+      if (x >= st.x && x <= st.x + st.w && y >= st.y && y <= st.y + st.h) return 0.0;
+    }
+    if (x >= 24 && x <= WORLD_WIDTH - 24 && y >= 24 && y <= WORLD_HEIGHT - 24) return 2.5;
     return 0.0;
   }
 
@@ -168,14 +168,49 @@
     });
   }
 
-  function drawGround(gl3d, timeSec, themeName) {
+  // Precomputed expansion sidewalk blocks (between the 20 streets)
+  const BLOCK_X_RANGES = [
+    [24, 1040],
+    [1150, 2220],
+    [2300, 2620],
+    [2700, 3020],
+    [3100, 3420],
+    [3546, 3860],
+    [3940, 4260],
+    [4340, 4660],
+    [4740, 5060],
+    [5140, 5460]
+  ];
+  const BLOCK_Y_RANGES = [
+    [24, 665],
+    [795, 1480],
+    [1560, 1840],
+    [1920, 2200],
+    [2326, 2600],
+    [2680, 2960],
+    [3040, 3320],
+    [3400, 3680],
+    [3806, 4060],
+    [4140, 4420]
+  ];
+
+  function inCullWindow(x, z, w, h, camX, camZ, padX = 1650, padZ = 1450) {
+    return (
+      x + w >= camX - padX &&
+      x <= camX + padX &&
+      z + h >= camZ - padZ &&
+      z <= camZ + padZ
+    );
+  }
+
+  function drawGround(gl3d, timeSec, themeName, camX = 580, camZ = 540) {
     const theme = getThemeEnv(themeName);
     const isNight = themeName === 'night';
 
     // Distant outer city floor so horizon looks seamless
     gl3d.drawMesh('plane', {
       x: WORLD_WIDTH / 2, y: -0.4, z: WORLD_HEIGHT / 2,
-      sx: 5800, sy: 1, sz: 5000,
+      sx: WORLD_WIDTH + 3600, sy: 1, sz: WORLD_HEIGHT + 3600,
       color: theme.asphalt, spec: 0.04
     });
 
@@ -186,94 +221,188 @@
       color: theme.asphalt, spec: isNight ? 0.32 : 0.08
     });
 
-    // Raised 3D sidewalks & district blocks
-    drawSlab(gl3d, 24, 24, 1016, 336, 2.5, theme.sidewalk, theme.curb); // Station block
-    drawSlab(gl3d, 1150, 30, 1015, 635, 2.5, theme.alleyStone, theme.curb); // Omoide Yokocho
-    drawSlab(gl3d, 35, 795, 1005, 665, 2.5, theme.parkGrass, theme.curb); // Sakura Park
-    drawSlab(gl3d, 1150, 795, 1010, 660, 2.5, theme.sidewalk, theme.curb); // Arcade Plaza
+    // Core 4 district slabs
+    if (inCullWindow(24, 24, 1016, 336, camX, camZ)) {
+      drawSlab(gl3d, 24, 24, 1016, 336, 2.5, theme.sidewalk, theme.curb); // Station block
+    }
+    if (inCullWindow(1150, 30, 1070, 635, camX, camZ)) {
+      drawSlab(gl3d, 1150, 30, 1070, 635, 2.5, theme.alleyStone, theme.curb); // Omoide Yokocho
+    }
+    if (inCullWindow(35, 795, 1005, 685, camX, camZ)) {
+      drawSlab(gl3d, 35, 795, 1005, 685, 2.5, theme.parkGrass, theme.curb); // Sakura Park
+    }
+    if (inCullWindow(1150, 795, 1070, 685, camX, camZ)) {
+      drawSlab(gl3d, 1150, 795, 1070, 685, 2.5, theme.sidewalk, theme.curb); // Arcade Plaza
+    }
+
+    // Expanded 3D city sidewalk blocks (culled to camera window)
+    for (let r = 0; r < BLOCK_Y_RANGES.length; r++) {
+      const [by, by2] = BLOCK_Y_RANGES[r];
+      for (let c = 0; c < BLOCK_X_RANGES.length; c++) {
+        // Core 2x2 already drawn with custom district terrain above
+        if (r < 2 && c < 2) continue;
+        const [bx, bx2] = BLOCK_X_RANGES[c];
+        const bw = bx2 - bx;
+        const bh = by2 - by;
+        if (!inCullWindow(bx, by, bw, bh, camX, camZ)) continue;
+        const blockColor = (r + c) % 4 === 0 ? theme.alleyStone : theme.sidewalk;
+        drawSlab(gl3d, bx, by, bw, bh, 2.5, blockColor, theme.curb);
+      }
+    }
 
     // Stone tile grid accents in Yokocho alley
-    for (let gx = 1185; gx < 2140; gx += 96) {
-      gl3d.drawMesh('plane', {
-        x: gx, y: 2.66, z: 348,
-        sx: 1.5, sy: 1, sz: 620,
-        color: '#ffffff', alpha: 0.05, spec: 0.02
-      });
-    }
-    for (let gz = 65; gz < 650; gz += 96) {
-      gl3d.drawMesh('plane', {
-        x: 1658, y: 2.66, z: gz,
-        sx: 990, sy: 1, sz: 1.5,
-        color: '#ffffff', alpha: 0.05, spec: 0.02
-      });
-    }
-
-    // Sakura Park stone walkways
-    drawSlab(gl3d, 280, 795, 100, 585, 2.9, theme.parkPath, null);
-    drawSlab(gl3d, 290, 1130, 730, 68, 2.9, theme.parkPath, null);
-
-    // 3D Stepping stones near pond
-    for (let i = 0; i < 6; i++) {
-      gl3d.drawMesh('cylinder', {
-        x: 570 + i * 70, y: 1.9, z: 965 + Math.sin(i) * 8,
-        sx: 34, sy: 2.6, sz: 22,
-        color: theme.parkPath, spec: 0.06
-      });
+    if (inCullWindow(1150, 30, 1015, 635, camX, camZ)) {
+      for (let gx = 1185; gx < 2140; gx += 96) {
+        gl3d.drawMesh('plane', {
+          x: gx, y: 2.66, z: 348,
+          sx: 1.5, sy: 1, sz: 620,
+          color: '#ffffff', alpha: 0.05, spec: 0.02
+        });
+      }
+      for (let gz = 65; gz < 650; gz += 96) {
+        gl3d.drawMesh('plane', {
+          x: 1658, y: 2.66, z: gz,
+          sx: 990, sy: 1, sz: 1.5,
+          color: '#ffffff', alpha: 0.05, spec: 0.02
+        });
+      }
     }
 
-    // Road lane dashes (horizontal & vertical avenues)
-    for (let lx = 35; lx < 2160; lx += 44) {
-      gl3d.drawMesh('plane', {
-        x: lx, y: 0.22, z: 730,
-        sx: 24, sy: 1, sz: 4,
-        color: theme.roadLine, alpha: 0.55, spec: 0.05
-      });
+    // Sakura Park stone walkways & stepping stones
+    if (inCullWindow(280, 795, 760, 620, camX, camZ)) {
+      drawSlab(gl3d, 280, 795, 100, 585, 2.9, theme.parkPath, null);
+      drawSlab(gl3d, 290, 1130, 730, 68, 2.9, theme.parkPath, null);
+      for (let i = 0; i < 6; i++) {
+        gl3d.drawMesh('cylinder', {
+          x: 570 + i * 70, y: 1.9, z: 965 + Math.sin(i) * 8,
+          sx: 34, sy: 2.6, sz: 22,
+          color: theme.parkPath, spec: 0.06
+        });
+      }
     }
-    for (let lz = 35; lz < 1465; lz += 44) {
-      gl3d.drawMesh('plane', {
-        x: 1095, y: 0.22, z: lz,
-        sx: 4, sy: 1, sz: 24,
-        color: theme.roadLine, alpha: 0.55, spec: 0.05
-      });
+
+    // Draw lane lines & streetlamps for all 20 streets inside camera window
+    const minVisX = Math.max(40, Math.floor((camX - 1500) / 48) * 48);
+    const maxVisX = Math.min(WORLD_WIDTH - 40, camX + 1500);
+    const minVisZ = Math.max(40, Math.floor((camZ - 1300) / 48) * 48);
+    const maxVisZ = Math.min(WORLD_HEIGHT - 40, camZ + 1300);
+
+    for (const st of STREETS) {
+      if (st.orient === 'h') {
+        const cy = st.y + st.h / 2;
+        if (cy < camZ - 1450 || cy > camZ + 1450) continue;
+        if (st.isMain) {
+          // Double golden boulevard median lines on Main Streets
+          gl3d.drawMesh('plane', {
+            x: (minVisX + maxVisX) / 2, y: 0.22, z: cy - 3.5,
+            sx: Math.max(10, maxVisX - minVisX), sy: 1, sz: 2.5,
+            color: '#facc15', alpha: 0.72, spec: 0.05
+          });
+          gl3d.drawMesh('plane', {
+            x: (minVisX + maxVisX) / 2, y: 0.22, z: cy + 3.5,
+            sx: Math.max(10, maxVisX - minVisX), sy: 1, sz: 2.5,
+            color: '#facc15', alpha: 0.72, spec: 0.05
+          });
+        }
+        for (let lx = minVisX; lx < maxVisX; lx += 48) {
+          gl3d.drawMesh('plane', {
+            x: lx, y: 0.22, z: st.isMain ? cy - 34 : cy,
+            sx: 24, sy: 1, sz: 3.5,
+            color: theme.roadLine, alpha: 0.52, spec: 0.05
+          });
+          if (st.isMain) {
+            gl3d.drawMesh('plane', {
+              x: lx, y: 0.22, z: cy + 34,
+              sx: 24, sy: 1, sz: 3.5,
+              color: theme.roadLine, alpha: 0.52, spec: 0.05
+            });
+          }
+        }
+      } else {
+        const cx = st.x + st.w / 2;
+        if (cx < camX - 1650 || cx > camX + 1650) continue;
+        if (st.isMain) {
+          gl3d.drawMesh('plane', {
+            x: cx - 3.5, y: 0.22, z: (minVisZ + maxVisZ) / 2,
+            sx: 2.5, sy: 1, sz: Math.max(10, maxVisZ - minVisZ),
+            color: '#facc15', alpha: 0.72, spec: 0.05
+          });
+          gl3d.drawMesh('plane', {
+            x: cx + 3.5, y: 0.22, z: (minVisZ + maxVisZ) / 2,
+            sx: 2.5, sy: 1, sz: Math.max(10, maxVisZ - minVisZ),
+            color: '#facc15', alpha: 0.72, spec: 0.05
+          });
+        }
+        for (let lz = minVisZ; lz < maxVisZ; lz += 48) {
+          gl3d.drawMesh('plane', {
+            x: cx, y: 0.22, z: lz,
+            sx: 3.5, sy: 1, sz: 24,
+            color: theme.roadLine, alpha: 0.52, spec: 0.05
+          });
+        }
+      }
     }
 
     // Shibuya Scramble Crosswalks
-    drawCrosswalk3D(gl3d, 545, 672, 160, 116, 'horizontal');
-    drawCrosswalk3D(gl3d, 485, 672, 48, 116, 'vertical');
-    drawCrosswalk3D(gl3d, 725, 672, 48, 116, 'vertical');
-    drawCrosswalk3D(gl3d, 1046, 672, 98, 116, 'horizontal');
+    if (inCullWindow(480, 665, 680, 130, camX, camZ)) {
+      drawCrosswalk3D(gl3d, 545, 672, 160, 116, 'horizontal');
+      drawCrosswalk3D(gl3d, 485, 672, 48, 116, 'vertical');
+      drawCrosswalk3D(gl3d, 725, 672, 48, 116, 'vertical');
+      drawCrosswalk3D(gl3d, 1046, 672, 98, 116, 'horizontal');
+    }
 
-    // 3D Traffic signal poles & crosswalk stop-line indicators synced in real time
+    // 3D Traffic signals & crosswalks at Main Street intersections
     const traffic = root.WorldData.getTrafficState(Date.now());
     const sigColor = (s) => (s === 'green' ? '#22c55e' : s === 'yellow' ? '#facc15' : '#ef4444');
     const nsCol = sigColor(traffic.ns);
     const ewCol = sigColor(traffic.ew);
-
-    drawTrafficSignal3D(gl3d, 520, 650, nsCol, theme.glowAlpha);
-    drawTrafficSignal3D(gl3d, 730, 650, ewCol, theme.glowAlpha);
-    drawTrafficSignal3D(gl3d, 520, 800, ewCol, theme.glowAlpha);
-    drawTrafficSignal3D(gl3d, 730, 800, nsCol, theme.glowAlpha);
-
-    // Glowing curb crosswalk status strips (green = walk, yellow = hurry, red = stop)
     const stripGlow = 0.45 + 0.55 * theme.glowAlpha;
-    gl3d.drawMesh('box', { x: 625, y: 0.45, z: 668, sx: 158, sy: 0.6, sz: 4, color: nsCol, emissive: nsCol, emissiveIntensity: stripGlow });
-    gl3d.drawMesh('box', { x: 625, y: 0.45, z: 792, sx: 158, sy: 0.6, sz: 4, color: nsCol, emissive: nsCol, emissiveIntensity: stripGlow });
-    gl3d.drawMesh('box', { x: 1095, y: 0.45, z: 668, sx: 96, sy: 0.6, sz: 4, color: nsCol, emissive: nsCol, emissiveIntensity: stripGlow });
-    gl3d.drawMesh('box', { x: 1095, y: 0.45, z: 792, sx: 96, sy: 0.6, sz: 4, color: nsCol, emissive: nsCol, emissiveIntensity: stripGlow });
-    gl3d.drawMesh('box', { x: 536, y: 0.45, z: 730, sx: 4, sy: 0.6, sz: 112, color: ewCol, emissive: ewCol, emissiveIntensity: stripGlow });
-    gl3d.drawMesh('box', { x: 722, y: 0.45, z: 730, sx: 4, sy: 0.6, sz: 112, color: ewCol, emissive: ewCol, emissiveIntensity: stripGlow });
 
-    // 3D Streetlamps along main avenues
-    const lamps = [
-      { x: 240, z: 656 }, { x: 860, z: 656 }, { x: 1420, z: 656 }, { x: 1920, z: 656 },
-      { x: 240, z: 804 }, { x: 860, z: 804 }, { x: 1420, z: 804 }, { x: 1920, z: 804 }
-    ];
-    for (const lp of lamps) {
-      drawStreetLamp3D(gl3d, lp.x, lp.z, theme.glowAlpha);
+    if (inCullWindow(480, 640, 300, 200, camX, camZ)) {
+      drawTrafficSignal3D(gl3d, 520, 650, nsCol, theme.glowAlpha);
+      drawTrafficSignal3D(gl3d, 730, 650, ewCol, theme.glowAlpha);
+      drawTrafficSignal3D(gl3d, 520, 800, ewCol, theme.glowAlpha);
+      drawTrafficSignal3D(gl3d, 730, 800, nsCol, theme.glowAlpha);
+
+      gl3d.drawMesh('box', { x: 625, y: 0.45, z: 668, sx: 158, sy: 0.6, sz: 4, color: nsCol, emissive: nsCol, emissiveIntensity: stripGlow });
+      gl3d.drawMesh('box', { x: 625, y: 0.45, z: 792, sx: 158, sy: 0.6, sz: 4, color: nsCol, emissive: nsCol, emissiveIntensity: stripGlow });
+      gl3d.drawMesh('box', { x: 536, y: 0.45, z: 730, sx: 4, sy: 0.6, sz: 112, color: ewCol, emissive: ewCol, emissiveIntensity: stripGlow });
+      gl3d.drawMesh('box', { x: 722, y: 0.45, z: 730, sx: 4, sy: 0.6, sz: 112, color: ewCol, emissive: ewCol, emissiveIntensity: stripGlow });
+    }
+
+    // Crosswalks & traffic lights where Horizontal Main Streets meet Vertical Main Streets
+    for (const hSt of STREETS) {
+      if (hSt.orient !== 'h' || !hSt.isMain) continue;
+      for (const vSt of STREETS) {
+        if (vSt.orient !== 'v' || !vSt.isMain) continue;
+        if (!inCullWindow(vSt.x - 60, hSt.y - 30, vSt.w + 120, hSt.h + 60, camX, camZ)) continue;
+        if (!(hSt.id === 'h_main_1' && vSt.id === 'v_main_1')) {
+          drawCrosswalk3D(gl3d, vSt.x + 6, hSt.y + 7, vSt.w - 12, hSt.h - 14, 'horizontal');
+        }
+        drawCrosswalk3D(gl3d, vSt.x - 46, hSt.y + 7, 42, hSt.h - 14, 'vertical');
+        drawCrosswalk3D(gl3d, vSt.x + vSt.w + 4, hSt.y + 7, 42, hSt.h - 14, 'vertical');
+
+        drawTrafficSignal3D(gl3d, vSt.x - 10, hSt.y - 10, nsCol, theme.glowAlpha);
+        drawTrafficSignal3D(gl3d, vSt.x + vSt.w + 10, hSt.y + hSt.h + 10, ewCol, theme.glowAlpha);
+
+        gl3d.drawMesh('box', { x: vSt.x + vSt.w / 2, y: 0.45, z: hSt.y + 3, sx: vSt.w - 12, sy: 0.6, sz: 4, color: nsCol, emissive: nsCol, emissiveIntensity: stripGlow });
+        gl3d.drawMesh('box', { x: vSt.x + vSt.w / 2, y: 0.45, z: hSt.y + hSt.h - 3, sx: vSt.w - 12, sy: 0.6, sz: 4, color: nsCol, emissive: nsCol, emissiveIntensity: stripGlow });
+      }
+    }
+
+    // 3D Streetlamps along Horizontal Main Streets inside camera window
+    for (const hSt of STREETS) {
+      if (hSt.orient !== 'h' || !hSt.isMain) continue;
+      if (hSt.y < camZ - 1450 || hSt.y > camZ + 1450) continue;
+      const startLampX = Math.max(240, Math.floor((camX - 1500) / 520) * 520 + 240);
+      for (let lx = startLampX; lx < Math.min(WORLD_WIDTH - 120, camX + 1500); lx += 520) {
+        drawStreetLamp3D(gl3d, lx, hSt.y - 10, theme.glowAlpha);
+        drawStreetLamp3D(gl3d, lx, hSt.y + hSt.h + 10, theme.glowAlpha);
+      }
     }
 
     // Wet street neon reflection pools at night
-    if (isNight) {
+    if (isNight && inCullWindow(450, 580, 400, 300, camX, camZ)) {
       gl3d.drawMesh('sphere', {
         x: 625, y: 0.14, z: 730,
         sx: 320, sy: 0.1, sz: 220,
@@ -1012,7 +1141,8 @@
     }
   }
 
-  function drawTrainOverpass(gl3d, timeSec, themeName) {
+  function drawTrainOverpass(gl3d, timeSec, themeName, camX = 580, camZ = 540) {
+    if (camZ > 1500) return;
     const glow = getThemeEnv(themeName).glowAlpha;
     const deckY = 74;
 
@@ -1026,8 +1156,9 @@
     gl3d.drawMesh('box', { x: WORLD_WIDTH / 2, y: deckY + 7, z: 13, sx: WORLD_WIDTH + 400, sy: 6, sz: 3, color: '#475569' });
     gl3d.drawMesh('box', { x: WORLD_WIDTH / 2, y: deckY + 7, z: 45, sx: WORLD_WIDTH + 400, sy: 6, sz: 3, color: '#475569' });
 
-    // Concrete bridge piers
-    for (let px = 160; px <= 2120; px += 320) {
+    // Concrete bridge piers inside camera window
+    const startPierX = Math.max(160, Math.floor((camX - 1500) / 320) * 320 + 160);
+    for (let px = startPierX; px <= Math.min(WORLD_WIDTH - 120, camX + 1500); px += 320) {
       gl3d.drawMesh('box', {
         x: px, y: deckY / 2, z: 29,
         sx: 18, sy: deckY, sz: 22,
@@ -1037,8 +1168,8 @@
 
     // 4-car 3D Yamanote commuter train every 18s
     const cycle = timeSec % 18;
-    if (cycle < 7) {
-      const trainX = -520 + (cycle / 7) * (WORLD_WIDTH + 1040);
+    if (cycle < 10) {
+      const trainX = -520 + (cycle / 10) * (WORLD_WIDTH + 1040);
       for (let car = 0; car < 4; car++) {
         const cx = trainX + car * 126 + 59;
         // Train car body
@@ -1073,15 +1204,25 @@
     }
   }
 
-  function drawSakuraPetals(gl3d, dt, timeSec) {
+  function drawSakuraPetals(gl3d, dt, timeSec, camX = 580, camZ = 540) {
+    const winW = 2400;
+    const winH = 1800;
+    const baseOffX = Math.floor((camX - winW * 0.5) / winW) * winW;
+    const baseOffZ = Math.floor((camZ - winH * 0.5) / winH) * winH;
+
     for (const p of PETALS) {
-      p.x = (p.x + p.vx * dt + Math.sin(timeSec + p.phase) * 0.4) % WORLD_WIDTH;
-      p.y = (p.y + p.vy * dt) % WORLD_HEIGHT;
+      p.x = (p.x + p.vx * dt + Math.sin(timeSec + p.phase) * 0.4) % winW;
+      p.y = (p.y + p.vy * dt) % winH;
       p.h -= p.vh * dt;
       if (p.h < 4) p.h = 105;
 
+      let wx = baseOffX + p.x;
+      if (wx < camX - winW * 0.5) wx += winW;
+      let wz = baseOffZ + p.y;
+      if (wz < camZ - winH * 0.5) wz += winH;
+
       gl3d.drawMesh('plane', {
-        x: p.x, y: p.h, z: p.y,
+        x: wx, y: p.h, z: wz,
         rx: Math.sin(timeSec * 2.2 + p.phase) * 0.8,
         ry: timeSec * 1.5 + p.phase,
         rz: Math.cos(timeSec * 1.7 + p.phase) * 0.6,

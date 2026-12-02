@@ -236,3 +236,33 @@ test('Service users patrol and real-time city rules enforce civic score', async 
     await game.close();
   }
 });
+
+test('Expanded map has 112 buildings, 20 streets with Main Streets, and zero overlaps', () => {
+  assert.equal(WorldData.BUILDINGS.length, 112);
+  assert.equal(WorldData.STREETS.length, 20);
+  const mainStreets = WorldData.STREETS.filter((s) => s.isMain);
+  assert.ok(mainStreets.length >= 4, 'Expected Main Streets in STREETS');
+
+  const boxesOverlap = (a, b) =>
+    a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+  const allRoads = [...WorldData.STREETS, ...WorldData.CONNECTOR_STREETS];
+  for (let i = 0; i < WorldData.BUILDINGS.length; i++) {
+    const b1 = WorldData.BUILDINGS[i];
+    for (const road of allRoads) {
+      assert.equal(
+        boxesOverlap(b1, road),
+        false,
+        `Building ${b1.id} overlaps road ${road.id}`
+      );
+    }
+    for (let j = i + 1; j < WorldData.BUILDINGS.length; j++) {
+      const b2 = WorldData.BUILDINGS[j];
+      assert.equal(
+        boxesOverlap(b1, b2),
+        false,
+        `Building ${b1.id} overlaps ${b2.id}`
+      );
+    }
+  }
+});
