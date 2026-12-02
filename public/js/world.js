@@ -1,13 +1,15 @@
 (function (root) {
   const { WORLD_WIDTH, WORLD_HEIGHT, BUILDINGS, INTERACTABLES, TREES } = root.WorldData;
 
-  // Generate static sakura petals & koi fish once
-  const PETALS = Array.from({ length: 85 }, (_, i) => ({
+  // Static sakura petals in 3D space
+  const PETALS = Array.from({ length: 110 }, (_, i) => ({
     x: (i * 197) % WORLD_WIDTH,
     y: (i * 313) % WORLD_HEIGHT,
+    h: 18 + ((i * 53) % 95),
     vx: 18 + (i % 5) * 6,
     vy: 14 + (i % 4) * 5,
-    size: 3 + (i % 3) * 1.4,
+    vh: 7 + (i % 3) * 3,
+    size: 2.8 + (i % 3) * 1.1,
     phase: i * 0.7
   }));
 
@@ -20,38 +22,85 @@
 
   const THEMES = {
     night: {
+      skyTop: [0.03, 0.04, 0.11],
+      skyHorizon: [0.09, 0.12, 0.24],
+      fogColor: [0.06, 0.08, 0.17],
+      fogNear: 700,
+      fogFar: 2250,
+      lightDir: [0.45, 0.75, 0.48],
+      lightColor: [0.52, 0.62, 0.88],
+      skyAmbient: [0.22, 0.27, 0.45],
+      groundAmbient: [0.12, 0.13, 0.22],
       asphalt: '#161b2e',
-      sidewalk: '#232a42',
-      alleyStone: '#262338',
-      parkGrass: '#172e2b',
-      parkPath: '#474359',
-      roadLine: 'rgba(226, 232, 240, 0.25)',
-      ambientTint: 'rgba(10, 14, 35, 0.26)',
-      glowAlpha: 1
+      sidewalk: '#27304a',
+      curb: '#3b476b',
+      alleyStone: '#2c2840',
+      parkGrass: '#173832',
+      parkPath: '#524e68',
+      roadLine: '#cbd5e1',
+      glowAlpha: 1.0
     },
     sunset: {
-      asphalt: '#2a223a',
-      sidewalk: '#3c314e',
-      alleyStone: '#433049',
-      parkGrass: '#284232',
-      parkPath: '#6b5768',
-      roadLine: 'rgba(254, 215, 170, 0.36)',
-      ambientTint: 'rgba(249, 115, 22, 0.12)',
-      glowAlpha: 0.75
+      skyTop: [0.17, 0.11, 0.29],
+      skyHorizon: [0.76, 0.36, 0.29],
+      fogColor: [0.36, 0.21, 0.29],
+      fogNear: 750,
+      fogFar: 2350,
+      lightDir: [0.68, 0.45, 0.52],
+      lightColor: [1.0, 0.66, 0.46],
+      skyAmbient: [0.48, 0.32, 0.44],
+      groundAmbient: [0.24, 0.17, 0.24],
+      asphalt: '#2b233c',
+      sidewalk: '#423656',
+      curb: '#5c4b75',
+      alleyStone: '#49344f',
+      parkGrass: '#284a37',
+      parkPath: '#745e70',
+      roadLine: '#fed7aa',
+      glowAlpha: 0.78
     },
     day: {
+      skyTop: [0.24, 0.53, 0.88],
+      skyHorizon: [0.72, 0.88, 0.98],
+      fogColor: [0.65, 0.81, 0.94],
+      fogNear: 900,
+      fogFar: 2600,
+      lightDir: [0.45, 0.85, 0.35],
+      lightColor: [1.0, 0.97, 0.9],
+      skyAmbient: [0.52, 0.64, 0.82],
+      groundAmbient: [0.32, 0.34, 0.36],
       asphalt: '#334155',
       sidewalk: '#64748b',
+      curb: '#94a3b8',
       alleyStone: '#78716c',
       parkGrass: '#2d6a4f',
       parkPath: '#cbd5e1',
-      roadLine: 'rgba(255, 255, 255, 0.55)',
-      ambientTint: 'rgba(255, 255, 255, 0.0)',
+      roadLine: '#f8fafc',
       glowAlpha: 0.28
     }
   };
 
-  function drawRoundedRect(ctx, x, y, w, h, r) {
+  // Cached signboard textures keyed by WebGL context + building id
+  const signTextureMap = new WeakMap();
+
+  function getThemeEnv(themeName) {
+    return THEMES[themeName] || THEMES.night;
+  }
+
+  function getGroundHeight(x, y) {
+    // Roads are sunken at 0.0; sidewalks/alleys/park sit at 2.5
+    if (y >= 665 && y <= 795) return 0.0;
+    if (x >= 540 && x <= 710 && y >= 360 && y <= 800) return 0.0;
+    if (x >= 1040 && x <= 1150) return 0.0;
+
+    if (x >= 24 && x <= 1040 && y >= 24 && y <= 362) return 2.5;
+    if (x >= 1150 && x <= 2165 && y >= 30 && y <= 665) return 2.5;
+    if (x >= 35 && x <= 1040 && y >= 795 && y <= 1460) return 2.5;
+    if (x >= 1150 && x <= 2160 && y >= 795 && y <= 1455) return 2.5;
+    return 0.0;
+  }
+
+  function drawRoundedRect2D(ctx, x, y, w, h, r) {
     const radius = Math.min(r, w / 2, h / 2);
     ctx.beginPath();
     ctx.moveTo(x + radius, y);
@@ -66,558 +115,996 @@
     ctx.closePath();
   }
 
-  function drawGround(ctx, timeSec, themeName) {
-    const theme = THEMES[themeName] || THEMES.night;
-
-    // Base city asphalt
-    ctx.fillStyle = theme.asphalt;
-    ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
-
-    // Sidewalks around top station block
-    ctx.fillStyle = theme.sidewalk;
-    drawRoundedRect(ctx, 24, 24, 1020, 340, 18);
-    ctx.fill();
-
-    // Omoide Yokocho stone-paved alley (top-right)
-    ctx.fillStyle = theme.alleyStone;
-    drawRoundedRect(ctx, 1120, 30, 1045, 650, 16);
-    ctx.fill();
-
-    // Stone tile grid in Yokocho
-    ctx.strokeStyle = 'rgba(255,255,255,0.04)';
-    ctx.lineWidth = 1;
-    for (let x = 1140; x < 2150; x += 48) {
-      ctx.beginPath();
-      ctx.moveTo(x, 40);
-      ctx.lineTo(x, 670);
-      ctx.stroke();
+  function getSignTexture(gl3d, b) {
+    let cache = signTextureMap.get(gl3d.gl);
+    if (!cache) {
+      cache = new Map();
+      signTextureMap.set(gl3d.gl, cache);
     }
-    for (let y = 40; y < 670; y += 48) {
-      ctx.beginPath();
-      ctx.moveTo(1140, y);
-      ctx.lineTo(2150, y);
-      ctx.stroke();
+    if (cache.has(b.id)) return cache.get(b.id);
+
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+
+    ctx.fillStyle = '#090f22';
+    drawRoundedRect2D(ctx, 4, 4, 504, 120, 20);
+    ctx.fill();
+
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = b.accent || '#38bdf8';
+    ctx.stroke();
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 46px "Segoe UI", "Yu Gothic", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(b.jp, 256, 48);
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = 'bold 24px "Segoe UI", sans-serif';
+    ctx.fillText(b.label.toUpperCase(), 256, 94);
+
+    const tex = gl3d.createTextureFromCanvas(c, true);
+    cache.set(b.id, tex);
+    return tex;
+  }
+
+  function drawSlab(gl3d, x, y, w, h, height, color, curbColor) {
+    const cx = x + w / 2;
+    const cz = y + h / 2;
+    if (curbColor) {
+      gl3d.drawMesh('box', {
+        x: cx, y: height * 0.5, z: cz,
+        sx: w + 4, sy: height, sz: h + 4,
+        color: curbColor, spec: 0.06
+      });
+    }
+    gl3d.drawMesh('box', {
+      x: cx, y: height * 0.5 + 0.08, z: cz,
+      sx: w, sy: height, sz: h,
+      color, spec: 0.08
+    });
+  }
+
+  function drawGround(gl3d, timeSec, themeName) {
+    const theme = getThemeEnv(themeName);
+    const isNight = themeName === 'night';
+
+    // Distant outer city floor so horizon looks seamless
+    gl3d.drawMesh('plane', {
+      x: WORLD_WIDTH / 2, y: -0.4, z: WORLD_HEIGHT / 2,
+      sx: 5800, sy: 1, sz: 5000,
+      color: theme.asphalt, spec: 0.04
+    });
+
+    // Main city asphalt ground
+    gl3d.drawMesh('plane', {
+      x: WORLD_WIDTH / 2, y: 0, z: WORLD_HEIGHT / 2,
+      sx: WORLD_WIDTH, sy: 1, sz: WORLD_HEIGHT,
+      color: theme.asphalt, spec: isNight ? 0.32 : 0.08
+    });
+
+    // Raised 3D sidewalks & district blocks
+    drawSlab(gl3d, 24, 24, 1016, 336, 2.5, theme.sidewalk, theme.curb); // Station block
+    drawSlab(gl3d, 1150, 30, 1015, 635, 2.5, theme.alleyStone, theme.curb); // Omoide Yokocho
+    drawSlab(gl3d, 35, 795, 1005, 665, 2.5, theme.parkGrass, theme.curb); // Sakura Park
+    drawSlab(gl3d, 1150, 795, 1010, 660, 2.5, theme.sidewalk, theme.curb); // Arcade Plaza
+
+    // Stone tile grid accents in Yokocho alley
+    for (let gx = 1185; gx < 2140; gx += 96) {
+      gl3d.drawMesh('plane', {
+        x: gx, y: 2.66, z: 348,
+        sx: 1.5, sy: 1, sz: 620,
+        color: '#ffffff', alpha: 0.05, spec: 0.02
+      });
+    }
+    for (let gz = 65; gz < 650; gz += 96) {
+      gl3d.drawMesh('plane', {
+        x: 1658, y: 2.66, z: gz,
+        sx: 990, sy: 1, sz: 1.5,
+        color: '#ffffff', alpha: 0.05, spec: 0.02
+      });
     }
 
-    // Sakura Shrine & Park grass (bottom-left)
-    ctx.fillStyle = theme.parkGrass;
-    drawRoundedRect(ctx, 35, 810, 1060, 650, 28);
-    ctx.fill();
+    // Sakura Park stone walkways
+    drawSlab(gl3d, 280, 795, 100, 585, 2.9, theme.parkPath, null);
+    drawSlab(gl3d, 290, 1130, 730, 68, 2.9, theme.parkPath, null);
 
-    // Stone park walkways
-    ctx.fillStyle = theme.parkPath;
-    drawRoundedRect(ctx, 280, 760, 100, 620, 14);
-    ctx.fill();
-    drawRoundedRect(ctx, 290, 1130, 740, 68, 14);
-    ctx.fill();
-
-    // Stepping stones near pond
+    // 3D Stepping stones near pond
     for (let i = 0; i < 6; i++) {
-      ctx.beginPath();
-      ctx.ellipse(570 + i * 70, 965 + Math.sin(i) * 8, 18, 12, 0, 0, Math.PI * 2);
-      ctx.fill();
+      gl3d.drawMesh('cylinder', {
+        x: 570 + i * 70, y: 1.9, z: 965 + Math.sin(i) * 8,
+        sx: 34, sy: 2.6, sz: 22,
+        color: theme.parkPath, spec: 0.06
+      });
     }
 
-    // Konbini & Arcade Plaza pavement (bottom-right)
-    ctx.fillStyle = theme.sidewalk;
-    drawRoundedRect(ctx, 1150, 810, 1010, 645, 22);
-    ctx.fill();
+    // Road lane dashes (horizontal & vertical avenues)
+    for (let lx = 35; lx < 2160; lx += 44) {
+      gl3d.drawMesh('plane', {
+        x: lx, y: 0.22, z: 730,
+        sx: 24, sy: 1, sz: 4,
+        color: theme.roadLine, alpha: 0.55, spec: 0.05
+      });
+    }
+    for (let lz = 35; lz < 1465; lz += 44) {
+      gl3d.drawMesh('plane', {
+        x: 1095, y: 0.22, z: lz,
+        sx: 4, sy: 1, sz: 24,
+        color: theme.roadLine, alpha: 0.55, spec: 0.05
+      });
+    }
 
-    // Main avenues: horizontal road (y: 660..790) & vertical road (x: 520..680 & 1050..1140)
-    ctx.fillStyle = theme.asphalt;
-    ctx.fillRect(0, 665, WORLD_WIDTH, 130);
-    ctx.fillRect(540, 360, 170, 440);
-    ctx.fillRect(1040, 0, 110, WORLD_HEIGHT);
+    // Shibuya Scramble Crosswalks
+    drawCrosswalk3D(gl3d, 545, 672, 160, 116, 'horizontal');
+    drawCrosswalk3D(gl3d, 485, 672, 48, 116, 'vertical');
+    drawCrosswalk3D(gl3d, 725, 672, 48, 116, 'vertical');
+    drawCrosswalk3D(gl3d, 1046, 672, 98, 116, 'horizontal');
 
-    // Road lane dashes
-    ctx.strokeStyle = theme.roadLine;
-    ctx.lineWidth = 3;
-    ctx.setLineDash([22, 18]);
-    ctx.beginPath();
-    ctx.moveTo(20, 730);
-    ctx.lineTo(2180, 730);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(1095, 20);
-    ctx.lineTo(1095, 1480);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // Shibuya Scramble Crosswalks at (540..710, 665..795) and (1040..1150, 665..795)
-    drawCrosswalk(ctx, 545, 672, 160, 116, 'horizontal');
-    drawCrosswalk(ctx, 485, 672, 48, 116, 'vertical');
-    drawCrosswalk(ctx, 725, 672, 48, 116, 'vertical');
-    drawCrosswalk(ctx, 1046, 672, 98, 116, 'horizontal');
-
-    // Traffic signal indicators at scramble crossing
+    // 3D Traffic signal poles at scramble crossing
     const cycle = timeSec % 14;
     const nsGreen = cycle < 6;
     const ewGreen = cycle >= 7 && cycle < 13;
-    drawTrafficSignal(ctx, 520, 650, nsGreen ? '#22c55e' : '#ef4444');
-    drawTrafficSignal(ctx, 730, 650, ewGreen ? '#22c55e' : '#ef4444');
-    drawTrafficSignal(ctx, 520, 800, ewGreen ? '#22c55e' : '#ef4444');
-    drawTrafficSignal(ctx, 730, 800, nsGreen ? '#22c55e' : '#ef4444');
+    drawTrafficSignal3D(gl3d, 520, 650, nsGreen ? '#22c55e' : '#ef4444', theme.glowAlpha);
+    drawTrafficSignal3D(gl3d, 730, 650, ewGreen ? '#22c55e' : '#ef4444', theme.glowAlpha);
+    drawTrafficSignal3D(gl3d, 520, 800, ewGreen ? '#22c55e' : '#ef4444', theme.glowAlpha);
+    drawTrafficSignal3D(gl3d, 730, 800, nsGreen ? '#22c55e' : '#ef4444', theme.glowAlpha);
+
+    // 3D Streetlamps along main avenues
+    const lamps = [
+      { x: 240, z: 656 }, { x: 860, z: 656 }, { x: 1420, z: 656 }, { x: 1920, z: 656 },
+      { x: 240, z: 804 }, { x: 860, z: 804 }, { x: 1420, z: 804 }, { x: 1920, z: 804 }
+    ];
+    for (const lp of lamps) {
+      drawStreetLamp3D(gl3d, lp.x, lp.z, theme.glowAlpha);
+    }
 
     // Wet street neon reflection pools at night
-    if (themeName === 'night') {
-      const grad = ctx.createRadialGradient(625, 730, 15, 625, 730, 190);
-      grad.addColorStop(0, 'rgba(56, 189, 248, 0.12)');
-      grad.addColorStop(0.5, 'rgba(244, 114, 182, 0.08)');
-      grad.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(420, 560, 410, 340);
+    if (isNight) {
+      gl3d.drawMesh('sphere', {
+        x: 625, y: 0.14, z: 730,
+        sx: 320, sy: 0.1, sz: 220,
+        color: '#38bdf8', emissive: '#38bdf8', emissiveIntensity: 0.25,
+        alpha: 0.11, noDepthWrite: true
+      });
+      gl3d.drawMesh('sphere', {
+        x: 655, y: 0.16, z: 720,
+        sx: 220, sy: 0.1, sz: 150,
+        color: '#f472b6', emissive: '#f472b6', emissiveIntensity: 0.25,
+        alpha: 0.09, noDepthWrite: true
+      });
     }
   }
 
-  function drawCrosswalk(ctx, x, y, w, h, orient) {
-    ctx.fillStyle = 'rgba(241, 245, 249, 0.68)';
+  function drawCrosswalk3D(gl3d, x, y, w, h, orient) {
     if (orient === 'horizontal') {
       for (let sy = y + 8; sy < y + h - 8; sy += 20) {
-        ctx.fillRect(x, sy, w, 10);
+        gl3d.drawMesh('plane', {
+          x: x + w / 2, y: 0.26, z: sy + 5,
+          sx: w, sy: 1, sz: 10,
+          color: '#f1f5f9', alpha: 0.72, spec: 0.08
+        });
       }
     } else {
       for (let sx = x + 6; sx < x + w - 6; sx += 16) {
-        ctx.fillRect(sx, y, 8, h);
+        gl3d.drawMesh('plane', {
+          x: sx + 4, y: 0.26, z: y + h / 2,
+          sx: 8, sy: 1, sz: h,
+          color: '#f1f5f9', alpha: 0.72, spec: 0.08
+        });
       }
     }
   }
 
-  function drawTrafficSignal(ctx, x, y, color) {
-    ctx.fillStyle = '#0f172a';
-    ctx.beginPath();
-    ctx.arc(x, y, 8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = color;
-    ctx.shadowColor = color;
-    ctx.shadowBlur = 12;
-    ctx.beginPath();
-    ctx.arc(x, y, 4.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.shadowBlur = 0;
+  function drawTrafficSignal3D(gl3d, x, z, color, glowAlpha) {
+    const base = getGroundHeight(x, z);
+    // Pole
+    gl3d.drawMesh('cylinder', {
+      x, y: base + 26, z,
+      sx: 5, sy: 52, sz: 5,
+      color: '#1e293b', spec: 0.35
+    });
+    // Signal housing
+    gl3d.drawMesh('box', {
+      x, y: base + 52, z,
+      sx: 12, sy: 22, sz: 12,
+      color: '#0f172a', spec: 0.25
+    });
+    // Glowing signal bulb
+    gl3d.drawMesh('sphere', {
+      x, y: base + 52, z: z + 5,
+      sx: 8, sy: 8, sz: 6,
+      color, emissive: color, emissiveIntensity: 0.7 + 0.6 * glowAlpha
+    });
   }
 
-  function drawBuilding(ctx, b, timeSec, themeName) {
-    const theme = THEMES[themeName] || THEMES.night;
+  function drawStreetLamp3D(gl3d, x, z, glowAlpha) {
+    const base = getGroundHeight(x, z);
+    gl3d.drawMesh('cylinder', {
+      x, y: base + 34, z,
+      sx: 4, sy: 68, sz: 4,
+      color: '#334155', spec: 0.4
+    });
+    const armDir = z < 730 ? 1 : -1;
+    gl3d.drawMesh('box', {
+      x, y: base + 67, z: z + armDir * 9,
+      sx: 3.5, sy: 3.5, sz: 18,
+      color: '#334155', spec: 0.4
+    });
+    gl3d.drawMesh('sphere', {
+      x, y: base + 64, z: z + armDir * 16,
+      sx: 10, sy: 5, sz: 10,
+      color: '#fef08a', emissive: '#fde047', emissiveIntensity: 0.5 + 0.8 * glowAlpha
+    });
+  }
+
+  function drawBuilding(gl3d, b, timeSec, themeName) {
     if (b.type === 'pond') {
-      drawKoiPond(ctx, b, timeSec);
+      drawKoiPond3D(gl3d, b, timeSec, themeName);
       return;
     }
 
-    // Soft drop shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
-    drawRoundedRect(ctx, b.x + 8, b.y + 12, b.w, b.h, 12);
-    ctx.fill();
+    const theme = getThemeEnv(themeName);
+    const glow = theme.glowAlpha;
+    const base = 2.5;
+    const cx = b.x + b.w / 2;
+    const cz = b.y + b.h / 2;
 
-    // Building body
-    const wallH = Math.min(54, Math.floor(b.h * 0.32));
-    const roofH = b.h - wallH;
-
-    // Roof
-    const roofColors = {
+    const heights = {
+      station: 112,
+      tower: 188,
+      izakaya: 88,
+      karaoke: 158,
+      stall: 58,
+      machiya: 84,
+      shrine: 92,
+      konbini: 76,
+      arcade: 152,
+      bookstore: 112
+    };
+    const wallColors = {
       station: '#1e293b',
+      tower: '#1e1b4b',
+      izakaya: '#2d1c1b',
+      karaoke: '#1f1235',
+      stall: '#3b2314',
+      machiya: '#1c2a24',
+      shrine: '#fef2f2',
+      konbini: '#e2e8f0',
+      arcade: '#18102b',
+      bookstore: '#2c221b'
+    };
+    const roofColors = {
+      station: '#334155',
       tower: '#312e81',
-      izakaya: '#3b1d2a',
-      karaoke: '#2e1065',
-      stall: '#451a03',
-      machiya: '#1b3a2f',
+      izakaya: '#4a212e',
+      karaoke: '#3b0764',
+      stall: '#7c2d12',
+      machiya: '#1b4332',
       shrine: '#7f1d1d',
-      konbini: '#164e63',
-      arcade: '#3b0764',
-      bookstore: '#3f2e1d'
+      konbini: '#0e7490',
+      arcade: '#4c1d95',
+      bookstore: '#453220'
     };
 
-    ctx.fillStyle = roofColors[b.type] || '#1e293b';
-    drawRoundedRect(ctx, b.x, b.y, b.w, roofH + 14, 10);
-    ctx.fill();
+    const bh = heights[b.type] || 100;
+    const wallCol = wallColors[b.type] || '#1e293b';
+    const roofCol = roofColors[b.type] || '#334155';
 
-    // Roof ridge / Japanese tile lines
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-    ctx.lineWidth = 2;
-    for (let rx = b.x + 20; rx < b.x + b.w - 15; rx += 26) {
-      ctx.beginPath();
-      ctx.moveTo(rx, b.y + 6);
-      ctx.lineTo(rx, b.y + roofH);
-      ctx.stroke();
-    }
+    // Stone / concrete plinth
+    gl3d.drawMesh('box', {
+      x: cx, y: base + 3, z: cz,
+      sx: b.w + 8, sy: 6, sz: b.h + 8,
+      color: '#1e293b', spec: 0.1
+    });
 
-    // Front facade
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(b.x + 4, b.y + roofH, b.w - 8, wallH);
+    if (b.type === 'shrine') {
+      drawShrineBuilding3D(gl3d, b, base, bh, wallCol, roofCol, glow);
+    } else if (b.type === 'stall') {
+      drawYataiStall3D(gl3d, b, base, bh, timeSec, glow);
+    } else {
+      // Main building body
+      gl3d.drawMesh('box', {
+        x: cx, y: base + 6 + bh / 2, z: cz,
+        sx: b.w, sy: bh, sz: b.h,
+        color: wallCol, spec: b.type === 'tower' || b.type === 'station' ? 0.35 : 0.12
+      });
 
-    // Glowing storefront windows
-    const winColor =
-      b.type === 'konbini'
-        ? '#bae6fd'
-        : b.type === 'arcade'
-        ? '#e879f9'
-        : b.type === 'shrine'
-        ? '#fde68a'
-        : '#fed7aa';
+      // Roof architectural style
+      const roofY = base + 6 + bh;
+      if (b.type === 'izakaya' || b.type === 'machiya' || b.type === 'bookstore') {
+        // Pitched Kawara Japanese roof + overhang eaves
+        gl3d.drawMesh('box', {
+          x: cx, y: roofY + 3, z: cz,
+          sx: b.w + 18, sy: 6, sz: b.h + 18,
+          color: '#0f172a', spec: 0.15
+        });
+        gl3d.drawMesh('gable', {
+          x: cx, y: roofY + 26, z: cz,
+          sx: b.w + 14, sy: 42, sz: b.h + 14,
+          color: roofCol, spec: 0.18
+        });
+        // Ridge beam
+        gl3d.drawMesh('box', {
+          x: cx, y: roofY + 48, z: cz,
+          sx: b.w + 18, sy: 6, sz: 8,
+          color: '#64748b', spec: 0.25
+        });
+      } else {
+        // Modern flat roof parapet + rooftop AC / neon crown
+        gl3d.drawMesh('box', {
+          x: cx, y: roofY + 4, z: cz,
+          sx: b.w + 8, sy: 8, sz: b.h + 8,
+          color: roofCol, spec: 0.25
+        });
+        // Rooftop AC units / penthouse detail
+        gl3d.drawMesh('box', {
+          x: cx - b.w * 0.22, y: roofY + 14, z: cz - b.h * 0.15,
+          sx: 38, sy: 14, sz: 30,
+          color: '#475569', spec: 0.2
+        });
+        if (b.type === 'tower' || b.type === 'karaoke' || b.type === 'arcade') {
+          gl3d.drawMesh('box', {
+            x: cx, y: roofY + 11, z: cz,
+            sx: b.w * 0.72, sy: 8, sz: b.h * 0.72,
+            color: b.accent, emissive: b.accent, emissiveIntensity: 0.35 + 0.5 * glow
+          });
+        }
+      }
 
-    ctx.fillStyle = winColor;
-    ctx.globalAlpha = 0.72 + 0.1 * theme.glowAlpha;
-    const winCount = Math.max(2, Math.floor((b.w - 40) / 58));
-    const winW = 36;
-    const gap = (b.w - 32 - winCount * winW) / Math.max(1, winCount - 1);
-    for (let i = 0; i < winCount; i++) {
-      const wx = b.x + 16 + i * (winW + gap);
-      const wy = b.y + roofH + 10;
-      drawRoundedRect(ctx, wx, wy, winW, wallH - 18, 4);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
+      // Multi-floor lit windows on front (+Z) and side faces
+      const winColor =
+        b.type === 'konbini'
+          ? '#bae6fd'
+          : b.type === 'arcade'
+          ? '#e879f9'
+          : b.type === 'station'
+          ? '#7dd3fc'
+          : '#fed7aa';
 
-    // Noren curtains for ramen / izakaya / tea house
-    if (b.type === 'izakaya' || b.type === 'stall' || b.type === 'machiya') {
-      const curtainCount = 4;
-      const cw = (b.w - 36) / curtainCount;
-      for (let i = 0; i < curtainCount; i++) {
-        ctx.fillStyle = i % 2 === 0 ? b.accent : '#f8fafc';
-        drawRoundedRect(ctx, b.x + 18 + i * cw, b.y + roofH - 2, cw - 4, 18, 3);
-        ctx.fill();
+      const floors = Math.max(1, Math.floor(bh / 46));
+      const winCols = Math.max(2, Math.floor((b.w - 36) / 56));
+      const winW = 34;
+      const gap = (b.w - 36 - winCols * winW) / Math.max(1, winCols - 1);
+
+      for (let f = 0; f < floors; f++) {
+        const wy = base + 24 + f * 44;
+        const wh = f === 0 ? 28 : 22;
+        for (let i = 0; i < winCols; i++) {
+          const wx = b.x + 18 + winW / 2 + i * (winW + gap);
+          gl3d.drawMesh('box', {
+            x: wx, y: wy, z: b.y + b.h + 0.6,
+            sx: winW, sy: wh, sz: 2,
+            color: winColor,
+            emissive: winColor,
+            emissiveIntensity: 0.45 + 0.55 * glow,
+            spec: 0.4
+          });
+        }
+      }
+
+      // Station glass canopy overhang
+      if (b.type === 'station') {
+        gl3d.drawMesh('box', {
+          x: cx, y: base + 42, z: b.y + b.h + 18,
+          sx: b.w * 0.78, sy: 4, sz: 34,
+          color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 0.25 * glow,
+          alpha: 0.85, spec: 0.6
+        });
+      }
+
+      // Konbini glowing cyan & pink fascia stripes
+      if (b.type === 'konbini') {
+        gl3d.drawMesh('box', {
+          x: cx, y: base + 48, z: b.y + b.h + 1.5,
+          sx: b.w + 2, sy: 7, sz: 3,
+          color: '#22d3ee', emissive: '#22d3ee', emissiveIntensity: 0.6 + 0.5 * glow
+        });
+        gl3d.drawMesh('box', {
+          x: cx, y: base + 41, z: b.y + b.h + 1.5,
+          sx: b.w + 2, sy: 5, sz: 3,
+          color: '#f472b6', emissive: '#f472b6', emissiveIntensity: 0.6 + 0.5 * glow
+        });
+      }
+
+      // Noren curtains on izakaya & machiya
+      if (b.type === 'izakaya' || b.type === 'machiya') {
+        const curtainCount = 4;
+        const cw = (b.w - 44) / curtainCount;
+        for (let i = 0; i < curtainCount; i++) {
+          gl3d.drawMesh('box', {
+            x: b.x + 22 + cw / 2 + i * cw, y: base + 34, z: b.y + b.h + 4,
+            sx: cw - 4, sy: 18, sz: 2.5,
+            color: i % 2 === 0 ? b.accent : '#f8fafc',
+            emissive: i % 2 === 0 ? b.accent : '#334155',
+            emissiveIntensity: 0.2 * glow
+          });
+        }
+      }
+
+      // Vertical neon blade sign on tall city buildings
+      if (b.type === 'tower' || b.type === 'karaoke' || b.type === 'arcade') {
+        gl3d.drawMesh('box', {
+          x: b.x + b.w + 9, y: base + bh * 0.56, z: b.y + b.h - 24,
+          sx: 12, sy: bh * 0.62, sz: 18,
+          color: b.accent, emissive: b.accent, emissiveIntensity: 0.55 + 0.6 * glow
+        });
       }
     }
 
-    // Konbini stripe
-    if (b.type === 'konbini') {
-      ctx.fillStyle = '#22d3ee';
-      ctx.fillRect(b.x + 4, b.y + roofH - 6, b.w - 8, 5);
-      ctx.fillStyle = '#f472b6';
-      ctx.fillRect(b.x + 4, b.y + roofH - 1, b.w - 8, 4);
-    }
+    // Crisp 3D Neon Japanese Signboard on front facade
+    const signW = Math.min(b.w - 16, 196);
+    const signH = 44;
+    const signY = b.type === 'stall' ? base + 56 : base + Math.min(bh - 14, 72);
+    const signZ = b.y + b.h + 4.5;
+    const signTex = getSignTexture(gl3d, b);
 
-    // Neon / wooden Japanese signboard
-    const signW = Math.min(b.w - 24, 196);
-    const signH = 34;
-    const signX = b.x + (b.w - signW) / 2;
-    const signY = b.y + roofH - 36;
+    // Sign backing frame
+    gl3d.drawMesh('box', {
+      x: cx, y: signY, z: signZ - 2.2,
+      sx: signW + 6, sy: signH + 6, sz: 4,
+      color: b.accent, emissive: b.accent, emissiveIntensity: 0.4 + 0.55 * glow
+    });
+    // Textured front face
+    gl3d.drawMesh('box', {
+      x: cx, y: signY, z: signZ,
+      sx: signW, sy: signH, sz: 1.5,
+      color: '#ffffff',
+      emissive: '#ffffff',
+      emissiveIntensity: 0.35 + 0.45 * glow,
+      texture: signTex
+    });
 
-    ctx.save();
-    if (theme.glowAlpha > 0.4) {
-      ctx.shadowColor = b.accent;
-      ctx.shadowBlur = 16 * theme.glowAlpha;
-    }
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
-    drawRoundedRect(ctx, signX, signY, signW, signH, 8);
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = b.accent;
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = '700 13px "Segoe UI", "Yu Gothic", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(b.jp, signX + signW / 2, signY + 12);
-
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '600 9.5px "Segoe UI", sans-serif';
-    ctx.fillText(b.label.toUpperCase(), signX + signW / 2, signY + 25);
-
-    // Steam animation above Ramen / Yakitori
+    // Rising 3D steam puffs above Ramen Shop & Yakitori Stall
     if (b.id === 'ramen_shop' || b.id === 'yakitori_stall') {
-      for (let i = 0; i < 3; i++) {
-        const t = (timeSec * 0.6 + i * 0.33) % 1;
-        const sx = b.x + b.w * 0.5 + Math.sin(timeSec * 2 + i * 2) * 14;
-        const sy = b.y + b.h - t * 44;
-        ctx.fillStyle = `rgba(248, 250, 252, ${(1 - t) * 0.25})`;
-        ctx.beginPath();
-        ctx.arc(sx, sy, 6 + t * 10, 0, Math.PI * 2);
-        ctx.fill();
+      const steamBaseY = base + bh + 18;
+      for (let i = 0; i < 4; i++) {
+        const t = (timeSec * 0.52 + i * 0.25) % 1;
+        const sx = cx + Math.sin(timeSec * 2 + i * 1.7) * 16;
+        const sy = steamBaseY + t * 52;
+        const sz = b.y + b.h - 20 + Math.cos(timeSec * 1.5 + i) * 8;
+        const r = 9 + t * 14;
+        gl3d.drawMesh('sphere', {
+          x: sx, y: sy, z: sz,
+          sx: r, sy: r * 0.85, sz: r,
+          color: '#f8fafc', alpha: (1 - t) * 0.34,
+          noDepthWrite: true
+        });
       }
     }
   }
 
-  function drawKoiPond(ctx, b, timeSec) {
-    // Stone rim
-    ctx.fillStyle = '#475569';
-    drawRoundedRect(ctx, b.x - 8, b.y - 8, b.w + 16, b.h + 16, 48);
-    ctx.fill();
+  function drawShrineBuilding3D(gl3d, b, base, bh, wallCol, roofCol, glow) {
+    const cx = b.x + b.w / 2;
+    const cz = b.y + b.h / 2;
+    // Stepped stone foundation
+    gl3d.drawMesh('box', {
+      x: cx, y: base + 8, z: cz + 6,
+      sx: b.w + 18, sy: 10, sz: b.h + 22,
+      color: '#475569', spec: 0.1
+    });
+    // Main sanctuary hall
+    gl3d.drawMesh('box', {
+      x: cx, y: base + 12 + (bh - 20) / 2, z: cz - 6,
+      sx: b.w - 18, sy: bh - 20, sz: b.h - 26,
+      color: wallCol, spec: 0.1
+    });
+    // Vermilion front pillars
+    const pillarPositions = [-0.42, -0.18, 0.18, 0.42];
+    for (const px of pillarPositions) {
+      gl3d.drawMesh('cylinder', {
+        x: cx + b.w * px, y: base + 12 + (bh - 18) / 2, z: b.y + b.h - 4,
+        sx: 11, sy: bh - 18, sz: 11,
+        color: '#dc2626', spec: 0.25
+      });
+    }
+    // Warm sanctuary glow doorway
+    gl3d.drawMesh('box', {
+      x: cx, y: base + 34, z: b.y + b.h - 18,
+      sx: 78, sy: 44, sz: 4,
+      color: '#fde68a', emissive: '#fbbf24', emissiveIntensity: 0.55 + 0.5 * glow
+    });
+    // Sweeping Japanese hip roof
+    const roofY = base + bh - 6;
+    gl3d.drawMesh('box', {
+      x: cx, y: roofY + 3, z: cz,
+      sx: b.w + 34, sy: 7, sz: b.h + 34,
+      color: '#450a0a', spec: 0.2
+    });
+    gl3d.drawMesh('hip', {
+      x: cx, y: roofY + 30, z: cz,
+      sx: b.w + 26, sy: 48, sz: b.h + 26,
+      color: roofCol, spec: 0.22
+    });
+    // Gold ridge ornament
+    gl3d.drawMesh('box', {
+      x: cx, y: roofY + 55, z: cz,
+      sx: b.w * 0.55, sy: 7, sz: 10,
+      color: '#fbbf24', emissive: '#f59e0b', emissiveIntensity: 0.25 * glow, spec: 0.6
+    });
+  }
 
-    // Water gradient
-    const grad = ctx.createLinearGradient(b.x, b.y, b.x, b.y + b.h);
-    grad.addColorStop(0, '#0c4a6e');
-    grad.addColorStop(1, '#082f49');
-    ctx.fillStyle = grad;
-    drawRoundedRect(ctx, b.x, b.y, b.w, b.h, 40);
-    ctx.fill();
+  function drawYataiStall3D(gl3d, b, base, bh, timeSec, glow) {
+    const cx = b.x + b.w / 2;
+    const cz = b.y + b.h / 2;
+    // Wooden counter base
+    gl3d.drawMesh('box', {
+      x: cx, y: base + 18, z: cz + 8,
+      sx: b.w - 10, sy: 26, sz: b.h - 14,
+      color: '#5c2d16', spec: 0.12
+    });
+    // Warm kitchen glow inside
+    gl3d.drawMesh('box', {
+      x: cx, y: base + 36, z: cz - 6,
+      sx: b.w - 28, sy: 22, sz: b.h - 36,
+      color: '#fb923c', emissive: '#f97316', emissiveIntensity: 0.45 + 0.5 * glow
+    });
+    // Corner wooden posts
+    const dx = b.w / 2 - 12;
+    const dz = b.h / 2 - 10;
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        gl3d.drawMesh('cylinder', {
+          x: cx + sx * dx, y: base + 32, z: cz + sz * dz,
+          sx: 7, sy: 54, sz: 7,
+          color: '#78350f'
+        });
+      }
+    }
+    // Pitched awning roof
+    gl3d.drawMesh('gable', {
+      x: cx, y: base + bh + 12, z: cz,
+      sx: b.w + 22, sy: 28, sz: b.h + 22,
+      color: '#9a3412', spec: 0.15
+    });
+    // Hanging Noren curtains
+    for (let i = 0; i < 4; i++) {
+      const cw = (b.w - 30) / 4;
+      gl3d.drawMesh('box', {
+        x: b.x + 15 + cw / 2 + i * cw, y: base + 42, z: b.y + b.h - 4,
+        sx: cw - 4, sy: 14, sz: 2,
+        color: i % 2 === 0 ? '#f59e0b' : '#fef3c7'
+      });
+    }
+  }
 
-    // Swimming koi fish
+  function drawKoiPond3D(gl3d, b, timeSec, themeName) {
+    const glow = getThemeEnv(themeName).glowAlpha;
+    const cx = b.x + b.w / 2;
+    const cz = b.y + b.h / 2;
+    const base = 2.5;
+
+    // Raised stone rim walls (4 borders framing recessed water)
+    const rim = 14;
+    const rimH = 7;
+    // Top / Bottom / Left / Right rims
+    gl3d.drawMesh('box', { x: cx, y: base + rimH / 2, z: b.y - rim / 2, sx: b.w + rim * 2, sy: rimH, sz: rim, color: '#64748b', spec: 0.15 });
+    gl3d.drawMesh('box', { x: cx, y: base + rimH / 2, z: b.y + b.h + rim / 2, sx: b.w + rim * 2, sy: rimH, sz: rim, color: '#64748b', spec: 0.15 });
+    gl3d.drawMesh('box', { x: b.x - rim / 2, y: base + rimH / 2, z: cz, sx: rim, sy: rimH, sz: b.h, color: '#475569', spec: 0.15 });
+    gl3d.drawMesh('box', { x: b.x + b.w + rim / 2, y: base + rimH / 2, z: cz, sx: rim, sy: rimH, sz: b.h, color: '#475569', spec: 0.15 });
+
+    // Deep pond basin floor
+    gl3d.drawMesh('plane', {
+      x: cx, y: base + 0.5, z: cz,
+      sx: b.w, sy: 1, sz: b.h,
+      color: '#06283d', spec: 0.1
+    });
+
+    // Swimming 3D Koi Fish
     for (const k of KOI_FISH) {
       const angle = timeSec * k.speed + k.phase;
       const fx = b.x + k.offsetX + Math.cos(angle) * 32;
-      const fy = b.y + k.offsetY + Math.sin(angle * 1.3) * 18;
-      ctx.save();
-      ctx.translate(fx, fy);
-      ctx.rotate(Math.atan2(Math.cos(angle * 1.3) * 18, -Math.sin(angle) * 32));
-      ctx.fillStyle = k.color;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 9, 4, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(-8, 0);
-      ctx.lineTo(-14, -4 + Math.sin(timeSec * 8 + k.phase) * 2);
-      ctx.lineTo(-14, 4 + Math.sin(timeSec * 8 + k.phase) * 2);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
+      const fz = b.y + k.offsetY + Math.sin(angle * 1.3) * 18;
+      const vx = -Math.sin(angle) * 32 * k.speed;
+      const vz = Math.cos(angle * 1.3) * 18 * 1.3 * k.speed;
+      const yaw = Math.atan2(vx, vz);
+
+      // Koi body
+      gl3d.drawMesh('sphere', {
+        x: fx, y: base + 2.5, z: fz,
+        ry: yaw,
+        sx: 8, sy: 5, sz: 18,
+        color: k.color, emissive: k.color, emissiveIntensity: 0.18 + 0.15 * glow
+      });
+      // Tail fin
+      const wag = Math.sin(timeSec * 9 + k.phase) * 0.35;
+      gl3d.drawMesh('cone', {
+        x: fx - Math.sin(yaw) * 10, y: base + 2.5, z: fz - Math.cos(yaw) * 10,
+        rx: Math.PI / 2, ry: yaw + wag,
+        sx: 6, sy: 9, sz: 3,
+        color: k.color
+      });
     }
 
-    // Water shimmer ripples
-    ctx.strokeStyle = 'rgba(186, 230, 253, 0.22)';
-    ctx.lineWidth = 1.5;
+    // 3D Lily pads on surface
+    const pads = [
+      { x: b.x + 55, z: b.y + 48, r: 16 },
+      { x: b.x + 76, z: b.y + 62, r: 11 },
+      { x: b.x + 265, z: b.y + 165, r: 18 },
+      { x: b.x + 240, z: b.y + 180, r: 12 }
+    ];
+    for (const p of pads) {
+      gl3d.drawMesh('cylinder', {
+        x: p.x, y: base + 4.4, z: p.z,
+        sx: p.r, sy: 0.8, sz: p.r,
+        color: '#16a34a', spec: 0.2
+      });
+    }
+
+    // Translucent water surface
+    gl3d.drawMesh('plane', {
+      x: cx, y: base + 4.1, z: cz,
+      sx: b.w, sy: 1, sz: b.h,
+      color: '#0ea5e9', emissive: '#0369a1', emissiveIntensity: 0.22 * glow,
+      alpha: 0.56, spec: 0.85, noDepthWrite: true
+    });
+
+    // Expanding water ripple rings
     for (let i = 0; i < 3; i++) {
-      const r = ((timeSec * 18 + i * 24) % 40) + 6;
-      ctx.globalAlpha = 1 - r / 48;
-      ctx.beginPath();
-      ctx.ellipse(b.x + 110 + i * 70, b.y + 90 + (i % 2) * 45, r, r * 0.55, 0, 0, Math.PI * 2);
-      ctx.stroke();
+      const r = ((timeSec * 18 + i * 24) % 42) + 8;
+      gl3d.drawMesh('ring', {
+        x: b.x + 110 + i * 68, y: base + 4.3, z: b.y + 88 + (i % 2) * 44,
+        sx: r, sy: 1, sz: r,
+        color: '#bae6fd', alpha: (1 - r / 50) * 0.45,
+        noDepthWrite: true
+      });
     }
-    ctx.globalAlpha = 1;
   }
 
-  function drawToriiGate(ctx) {
+  function drawToriiGate(gl3d) {
     const x = 330;
-    const y = 1135;
-    ctx.save();
-    ctx.fillStyle = 'rgba(0,0,0,0.3)';
-    ctx.fillRect(x - 62, y + 6, 124, 12);
+    const z = 1135;
+    const base = getGroundHeight(x, z);
 
-    // Pillars
-    ctx.fillStyle = '#dc2626';
-    ctx.fillRect(x - 52, y - 75, 14, 82);
-    ctx.fillRect(x + 38, y - 75, 14, 82);
-    // Stone bases
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(x - 55, y - 4, 20, 12);
-    ctx.fillRect(x + 35, y - 4, 20, 12);
-    // Lower beam (Nuki)
-    ctx.fillStyle = '#ef4444';
-    ctx.fillRect(x - 64, y - 56, 128, 10);
-    // Top beam (Kasagi)
-    ctx.fillStyle = '#b91c1c';
-    drawRoundedRect(ctx, x - 78, y - 82, 156, 14, 5);
-    ctx.fill();
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(x - 80, y - 86, 160, 5);
-    ctx.restore();
+    // Stone pillar bases (Kamebara)
+    gl3d.drawMesh('box', { x: x - 52, y: base + 7, z, sx: 20, sy: 14, sz: 20, color: '#1e293b', spec: 0.2 });
+    gl3d.drawMesh('box', { x: x + 52, y: base + 7, z, sx: 20, sy: 14, sz: 20, color: '#1e293b', spec: 0.2 });
+
+    // Tall vermilion pillars (Hashira)
+    gl3d.drawMesh('cylinder', { x: x - 50, y: base + 56, z, rz: -0.03, sx: 13, sy: 92, sz: 13, color: '#dc2626', spec: 0.3 });
+    gl3d.drawMesh('cylinder', { x: x + 50, y: base + 56, z, rz: 0.03, sx: 13, sy: 92, sz: 13, color: '#dc2626', spec: 0.3 });
+
+    // Lower tie beam (Nuki)
+    gl3d.drawMesh('box', { x, y: base + 76, z, sx: 132, sy: 9, sz: 10, color: '#ef4444', spec: 0.25 });
+
+    // Central plaque (Gakuzuka)
+    gl3d.drawMesh('box', { x, y: base + 89, z, sx: 16, sy: 18, sz: 11, color: '#0f172a', spec: 0.25 });
+    gl3d.drawMesh('box', { x, y: base + 89, z: z + 5.8, sx: 11, sy: 13, sz: 1, color: '#fbbf24', emissive: '#f59e0b', emissiveIntensity: 0.3 });
+
+    // Upper lintel (Shimaki + Kasagi)
+    gl3d.drawMesh('box', { x, y: base + 99, z, sx: 154, sy: 10, sz: 16, color: '#b91c1c', spec: 0.3 });
+    gl3d.drawMesh('box', { x, y: base + 106, z, sx: 164, sy: 6, sz: 19, color: '#0f172a', spec: 0.35 });
   }
 
-  function drawInteractable(ctx, spot, isOccupied, isNearby, timeSec) {
-    ctx.save();
+  function drawInteractable(gl3d, spot, isOccupied, isNearby, timeSec, themeName) {
+    const glow = getThemeEnv(themeName).glowAlpha;
+    const base = getGroundHeight(spot.x, spot.y);
+
     if (spot.type === 'seat') {
       // Wooden ramen stool
-      ctx.fillStyle = 'rgba(0,0,0,0.35)';
-      ctx.beginPath();
-      ctx.ellipse(spot.x, spot.y + 8, 13, 7, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#78350f';
-      ctx.beginPath();
-      ctx.arc(spot.x, spot.y, 12, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = isOccupied ? '#f43f5e' : '#d97706';
-      ctx.beginPath();
-      ctx.arc(spot.x, spot.y - 2, 9, 0, Math.PI * 2);
-      ctx.fill();
+      gl3d.drawMesh('cylinder', {
+        x: spot.x, y: base + 9, z: spot.y,
+        sx: 7, sy: 18, sz: 7,
+        color: '#451a03'
+      });
+      gl3d.drawMesh('ring', {
+        x: spot.x, y: base + 6, z: spot.y,
+        sx: 10, sy: 1, sz: 10,
+        color: '#78350f'
+      });
+      gl3d.drawMesh('cylinder', {
+        x: spot.x, y: base + 19, z: spot.y,
+        sx: 22, sy: 5, sz: 22,
+        color: isOccupied ? '#f43f5e' : isNearby ? '#38bdf8' : '#d97706',
+        emissive: isNearby ? '#38bdf8' : '#000000',
+        emissiveIntensity: isNearby ? 0.35 : 0,
+        spec: 0.25
+      });
     } else if (spot.type === 'bench') {
-      ctx.fillStyle = 'rgba(0,0,0,0.3)';
-      drawRoundedRect(ctx, spot.x - 24, spot.y - 6, 48, 22, 5);
-      ctx.fill();
-      ctx.fillStyle = '#92400e';
-      drawRoundedRect(ctx, spot.x - 24, spot.y - 12, 48, 18, 4);
-      ctx.fill();
-      ctx.fillStyle = '#b45309';
-      ctx.fillRect(spot.x - 22, spot.y - 10, 44, 5);
+      const rotY = spot.dir === 'right' ? Math.PI / 2 : 0;
+      const isRight = spot.dir === 'right';
+      // Iron legs
+      const lx = isRight ? 0 : 18;
+      const lz = isRight ? 18 : 0;
+      gl3d.drawMesh('box', { x: spot.x - lx, y: base + 7, z: spot.y - lz, ry: rotY, sx: 4, sy: 14, sz: 16, color: '#1e293b' });
+      gl3d.drawMesh('box', { x: spot.x + lx, y: base + 7, z: spot.y + lz, ry: rotY, sx: 4, sy: 14, sz: 16, color: '#1e293b' });
+      // Seat plank
+      gl3d.drawMesh('box', {
+        x: spot.x, y: base + 15, z: spot.y, ry: rotY,
+        sx: 48, sy: 4, sz: 18,
+        color: isNearby ? '#fbbf24' : '#b45309', spec: 0.15
+      });
+      // Backrest
+      const backOffX = isRight ? -7 : 0;
+      const backOffZ = isRight ? 0 : -7;
+      gl3d.drawMesh('box', {
+        x: spot.x + backOffX, y: base + 24, z: spot.y + backOffZ, ry: rotY,
+        sx: 48, sy: 12, sz: 3.5,
+        color: '#92400e', spec: 0.15
+      });
     } else if (spot.type === 'vending') {
-      // Glowing Japanese vending machine
-      ctx.fillStyle = 'rgba(0,0,0,0.4)';
-      drawRoundedRect(ctx, spot.x - 16, spot.y - 20, 34, 44, 5);
-      ctx.fill();
-      ctx.fillStyle = '#0284c7';
-      drawRoundedRect(ctx, spot.x - 16, spot.y - 26, 32, 44, 5);
-      ctx.fill();
+      // Glowing Japanese Vending Machine
+      gl3d.drawMesh('box', {
+        x: spot.x, y: base + 26, z: spot.y,
+        sx: 32, sy: 52, sz: 24,
+        color: '#0284c7', spec: 0.35
+      });
       // Backlit display window
-      ctx.shadowColor = '#38bdf8';
-      ctx.shadowBlur = 12;
-      ctx.fillStyle = '#e0f2fe';
-      drawRoundedRect(ctx, spot.x - 12, spot.y - 21, 24, 22, 3);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      // Drink rows
-      ctx.fillStyle = '#22c55e';
-      ctx.fillRect(spot.x - 9, spot.y - 17, 5, 6);
-      ctx.fillStyle = '#ef4444';
-      ctx.fillRect(spot.x - 2, spot.y - 17, 5, 6);
-      ctx.fillStyle = '#f59e0b';
-      ctx.fillRect(spot.x + 5, spot.y - 17, 5, 6);
+      gl3d.drawMesh('box', {
+        x: spot.x, y: base + 33, z: spot.y + 12.2,
+        sx: 24, sy: 24, sz: 1.5,
+        color: '#e0f2fe', emissive: '#38bdf8', emissiveIntensity: 0.55 + 0.55 * glow,
+        spec: 0.6
+      });
+      // Colorful drink rows
+      gl3d.drawMesh('box', { x: spot.x - 7, y: base + 38, z: spot.y + 13.1, sx: 5, sy: 7, sz: 1, color: '#22c55e', emissive: '#22c55e', emissiveIntensity: 0.4 });
+      gl3d.drawMesh('box', { x: spot.x, y: base + 38, z: spot.y + 13.1, sx: 5, sy: 7, sz: 1, color: '#ef4444', emissive: '#ef4444', emissiveIntensity: 0.4 });
+      gl3d.drawMesh('box', { x: spot.x + 7, y: base + 38, z: spot.y + 13.1, sx: 5, sy: 7, sz: 1, color: '#f59e0b', emissive: '#f59e0b', emissiveIntensity: 0.4 });
+      // Dispense slot
+      gl3d.drawMesh('box', { x: spot.x, y: base + 10, z: spot.y + 12.2, sx: 22, sy: 8, sz: 1.5, color: '#0f172a' });
     } else if (spot.type === 'shrine') {
-      // Omikuji / Bell box
-      ctx.fillStyle = '#78350f';
-      drawRoundedRect(ctx, spot.x - 18, spot.y - 14, 36, 24, 4);
-      ctx.fill();
-      ctx.fillStyle = '#fbbf24';
-      ctx.beginPath();
-      ctx.arc(spot.x, spot.y - 16, 7, 0, Math.PI * 2);
-      ctx.fill();
+      // Wooden offering box (Saisen-bako)
+      gl3d.drawMesh('box', {
+        x: spot.x, y: base + 13, z: spot.y,
+        sx: 38, sy: 24, sz: 26,
+        color: '#78350f', spec: 0.15
+      });
+      // Slatted top
+      gl3d.drawMesh('box', {
+        x: spot.x, y: base + 26, z: spot.y,
+        sx: 40, sy: 3, sz: 28,
+        color: '#b45309', spec: 0.15
+      });
+      // Bell frame & golden suzu bell
+      gl3d.drawMesh('cylinder', { x: spot.x, y: base + 42, z: spot.y - 4, sx: 3, sy: 32, sz: 3, color: '#f8fafc' });
+      gl3d.drawMesh('sphere', {
+        x: spot.x, y: base + 48 + Math.sin(timeSec * 3) * 0.6, z: spot.y,
+        sx: 14, sy: 14, sz: 14,
+        color: '#fbbf24', emissive: '#f59e0b', emissiveIntensity: 0.3 + 0.3 * glow, spec: 0.8
+      });
     }
 
+    // Nearby highlight pulse ring on ground
     if (isNearby) {
-      const bob = Math.sin(timeSec * 5) * 3;
-      const label = `[E] ${spot.label}`;
-      ctx.font = '700 11px "Segoe UI", sans-serif';
-      const w = ctx.measureText(label).width + 16;
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-      drawRoundedRect(ctx, spot.x - w / 2, spot.y - 48 + bob, w, 22, 11);
-      ctx.fill();
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.fillStyle = '#f8fafc';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(label, spot.x, spot.y - 37 + bob);
+      const pulse = 24 + Math.sin(timeSec * 5) * 3;
+      gl3d.drawMesh('ring', {
+        x: spot.x, y: base + 0.45, z: spot.y,
+        sx: pulse, sy: 1, sz: pulse,
+        color: '#38bdf8', emissive: '#38bdf8', emissiveIntensity: 0.7,
+        alpha: 0.75, noDepthWrite: true
+      });
     }
+  }
+
+  function drawInteractablePromptOverlay(ctx, proj, spot, timeSec) {
+    if (!proj || !proj.visible) return;
+    const bob = Math.sin(timeSec * 5) * 3;
+    const label = `[E] ${spot.label}`;
+    ctx.save();
+    ctx.font = '700 11.5px "Segoe UI", sans-serif';
+    const w = ctx.measureText(label).width + 18;
+    const px = proj.x;
+    const py = proj.y - 16 + bob;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    drawRoundedRect2D(ctx, px - w / 2, py - 11, w, 22, 11);
+    ctx.fill();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, px, py);
     ctx.restore();
   }
 
-  function drawTree(ctx, t, timeSec) {
-    const sway = Math.sin(timeSec * 1.4 + t.x * 0.01) * 2.5;
-    // Shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.28)';
-    ctx.beginPath();
-    ctx.ellipse(t.x + 6, t.y + 14, 34, 16, 0, 0, Math.PI * 2);
-    ctx.fill();
+  function drawTree(gl3d, t, timeSec) {
+    const base = getGroundHeight(t.x, t.y);
+    const sway = Math.sin(timeSec * 1.4 + t.x * 0.01) * 0.04;
 
     // Trunk
-    ctx.fillStyle = '#451a03';
-    ctx.fillRect(t.x - 7, t.y - 26, 14, 38);
+    gl3d.drawMesh('cylinder', {
+      x: t.x, y: base + 24, z: t.y,
+      rz: sway * 0.5,
+      sx: 12, sy: 48, sz: 12,
+      color: '#451a03', spec: 0.06
+    });
 
-    // Canopy
+    if (t.kind === 'pine') {
+      const tiers = [
+        { y: 46, s: 56, h: 36, c: '#166534' },
+        { y: 68, s: 44, h: 32, c: '#15803d' },
+        { y: 88, s: 30, h: 26, c: '#22c55e' }
+      ];
+      for (const tier of tiers) {
+        gl3d.drawMesh('cone', {
+          x: t.x + sway * 16, y: base + tier.y, z: t.y,
+          rz: sway,
+          sx: tier.s, sy: tier.h, sz: tier.s,
+          color: tier.c, spec: 0.08
+        });
+      }
+      return;
+    }
+
     const palette =
       t.kind === 'sakura'
         ? ['#f9a8d4', '#f472b6', '#fbcfe8']
-        : t.kind === 'maple'
-        ? ['#fb923c', '#ea580c', '#fdba74']
-        : ['#15803d', '#166534', '#22c55e'];
+        : ['#fb923c', '#ea580c', '#fdba74'];
 
-    ctx.fillStyle = palette[1];
-    ctx.beginPath();
-    ctx.arc(t.x + sway, t.y - 42, 34, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = palette[0];
-    ctx.beginPath();
-    ctx.arc(t.x - 16 + sway, t.y - 34, 24, 0, Math.PI * 2);
-    ctx.arc(t.x + 18 + sway, t.y - 34, 24, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = palette[2];
-    ctx.beginPath();
-    ctx.arc(t.x + sway * 1.2, t.y - 52, 20, 0, Math.PI * 2);
-    ctx.fill();
+    const sxOff = sway * 38;
+    gl3d.drawMesh('sphere', {
+      x: t.x + sxOff, y: base + 58, z: t.y,
+      sx: 64, sy: 48, sz: 64,
+      color: palette[1], spec: 0.08
+    });
+    gl3d.drawMesh('sphere', {
+      x: t.x - 20 + sxOff, y: base + 50, z: t.y + 10,
+      sx: 44, sy: 36, sz: 44,
+      color: palette[0], spec: 0.08
+    });
+    gl3d.drawMesh('sphere', {
+      x: t.x + 22 + sxOff, y: base + 52, z: t.y - 8,
+      sx: 44, sy: 36, sz: 44,
+      color: palette[0], spec: 0.08
+    });
+    gl3d.drawMesh('sphere', {
+      x: t.x + sxOff * 1.2, y: base + 74, z: t.y,
+      sx: 38, sy: 28, sz: 38,
+      color: palette[2], spec: 0.08
+    });
   }
 
-  function drawOverheadLanterns(ctx, timeSec, themeName) {
-    const glow = (THEMES[themeName] || THEMES.night).glowAlpha;
+  function drawOverheadLanterns(gl3d, timeSec, themeName) {
+    const glow = getThemeEnv(themeName).glowAlpha;
     const strings = [
-      { x1: 1180, y1: 270, x2: 1450, y2: 400 },
-      { x1: 1460, y1: 270, x2: 1760, y2: 390 },
-      { x1: 1450, y1: 420, x2: 1750, y2: 420 }
+      { x1: 1180, z1: 270, x2: 1450, z2: 400 },
+      { x1: 1460, z1: 270, x2: 1760, z2: 390 },
+      { x1: 1450, z1: 420, x2: 1750, z2: 420 }
     ];
+    const hangY = 98;
 
     for (const s of strings) {
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.7)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(s.x1, s.y1);
-      ctx.lineTo(s.x2, s.y2);
-      ctx.stroke();
+      const dx = s.x2 - s.x1;
+      const dz = s.z2 - s.z1;
+      const len = Math.hypot(dx, dz);
+      const yaw = Math.atan2(dx, dz);
+      // Cable
+      gl3d.drawMesh('cylinder', {
+        x: (s.x1 + s.x2) / 2, y: hangY + 6, z: (s.z1 + s.z2) / 2,
+        rx: Math.PI / 2, ry: yaw,
+        sx: 1.5, sy: len, sz: 1.5,
+        color: '#0f172a'
+      });
 
       const steps = 6;
       for (let i = 1; i < steps; i++) {
         const t = i / steps;
-        const lx = s.x1 + (s.x2 - s.x1) * t;
-        const ly = s.y1 + (s.y2 - s.y1) * t + Math.sin(timeSec * 2 + i) * 1.5;
+        const lx = s.x1 + dx * t;
+        const lz = s.z1 + dz * t;
+        const sag = Math.sin(t * Math.PI) * 10;
+        const sway = Math.sin(timeSec * 2 + i) * 1.8;
+        const col = i % 2 === 0 ? '#f43f5e' : '#f59e0b';
 
-        ctx.save();
-        if (glow > 0.35) {
-          ctx.shadowColor = i % 2 === 0 ? '#fb7185' : '#fbbf24';
-          ctx.shadowBlur = 16 * glow;
-        }
-        ctx.fillStyle = i % 2 === 0 ? '#f43f5e' : '#f59e0b';
-        ctx.beginPath();
-        ctx.ellipse(lx, ly + 8, 6, 8, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+        // Lantern body
+        gl3d.drawMesh('sphere', {
+          x: lx + sway, y: hangY - sag, z: lz,
+          sx: 12, sy: 16, sz: 12,
+          color: col, emissive: col, emissiveIntensity: 0.45 + 0.75 * glow
+        });
+        // Dark top/bottom caps
+        gl3d.drawMesh('cylinder', { x: lx + sway, y: hangY - sag + 8, z: lz, sx: 7, sy: 2.5, sz: 7, color: '#0f172a' });
+        gl3d.drawMesh('cylinder', { x: lx + sway, y: hangY - sag - 8, z: lz, sx: 7, sy: 2.5, sz: 7, color: '#0f172a' });
       }
     }
   }
 
-  function drawTrainOverpass(ctx, timeSec) {
-    // Elevated viaduct near top edge y=18..48
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 14, WORLD_WIDTH, 30);
-    ctx.fillStyle = '#334155';
-    ctx.fillRect(0, 14, WORLD_WIDTH, 4);
-    ctx.fillRect(0, 40, WORLD_WIDTH, 4);
+  function drawTrainOverpass(gl3d, timeSec, themeName) {
+    const glow = getThemeEnv(themeName).glowAlpha;
+    const deckY = 74;
 
-    // Commuter train passing every 18 seconds
+    // Viaduct deck along top edge z = 29
+    gl3d.drawMesh('box', {
+      x: WORLD_WIDTH / 2, y: deckY, z: 29,
+      sx: WORLD_WIDTH + 400, sy: 10, sz: 34,
+      color: '#1e293b', spec: 0.15
+    });
+    // Side parapet walls
+    gl3d.drawMesh('box', { x: WORLD_WIDTH / 2, y: deckY + 7, z: 13, sx: WORLD_WIDTH + 400, sy: 6, sz: 3, color: '#475569' });
+    gl3d.drawMesh('box', { x: WORLD_WIDTH / 2, y: deckY + 7, z: 45, sx: WORLD_WIDTH + 400, sy: 6, sz: 3, color: '#475569' });
+
+    // Concrete bridge piers
+    for (let px = 160; px <= 2120; px += 320) {
+      gl3d.drawMesh('box', {
+        x: px, y: deckY / 2, z: 29,
+        sx: 18, sy: deckY, sz: 22,
+        color: '#334155', spec: 0.1
+      });
+    }
+
+    // 4-car 3D Yamanote commuter train every 18s
     const cycle = timeSec % 18;
     if (cycle < 7) {
       const trainX = -520 + (cycle / 7) * (WORLD_WIDTH + 1040);
       for (let car = 0; car < 4; car++) {
-        const cx = trainX + car * 124;
-        ctx.fillStyle = '#e2e8f0';
-        drawRoundedRect(ctx, cx, 17, 118, 22, 5);
-        ctx.fill();
-        // Yamanote-inspired green/cyan accent stripe
-        ctx.fillStyle = '#10b981';
-        ctx.fillRect(cx + 2, 27, 114, 4);
-        // Lit windows
-        ctx.fillStyle = '#fef08a';
+        const cx = trainX + car * 126 + 59;
+        // Train car body
+        gl3d.drawMesh('box', {
+          x: cx, y: deckY + 15, z: 29,
+          sx: 118, sy: 20, sz: 22,
+          color: '#e2e8f0', spec: 0.45
+        });
+        // Yamanote emerald stripe
+        gl3d.drawMesh('box', {
+          x: cx, y: deckY + 11, z: 40.3,
+          sx: 116, sy: 4, sz: 0.8,
+          color: '#10b981', emissive: '#10b981', emissiveIntensity: 0.25 * glow
+        });
+        // Lit passenger windows
         for (let w = 0; w < 4; w++) {
-          ctx.fillRect(cx + 12 + w * 26, 20, 16, 6);
+          gl3d.drawMesh('box', {
+            x: cx - 39 + w * 26, y: deckY + 18, z: 40.3,
+            sx: 16, sy: 7, sz: 0.8,
+            color: '#fef08a', emissive: '#fde047', emissiveIntensity: 0.65 + 0.35 * glow
+          });
+        }
+        // Train front headlight on lead car
+        if (car === 3) {
+          gl3d.drawMesh('sphere', {
+            x: cx + 59, y: deckY + 12, z: 29,
+            sx: 4, sy: 5, sz: 8,
+            color: '#fef9c3', emissive: '#fef08a', emissiveIntensity: 1.0
+          });
         }
       }
     }
   }
 
-  function drawSakuraPetals(ctx, dt, timeSec) {
-    ctx.fillStyle = 'rgba(251, 207, 232, 0.85)';
+  function drawSakuraPetals(gl3d, dt, timeSec) {
     for (const p of PETALS) {
       p.x = (p.x + p.vx * dt + Math.sin(timeSec + p.phase) * 0.4) % WORLD_WIDTH;
       p.y = (p.y + p.vy * dt) % WORLD_HEIGHT;
+      p.h -= p.vh * dt;
+      if (p.h < 4) p.h = 105;
 
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.rotate(timeSec * 1.5 + p.phase);
-      ctx.beginPath();
-      ctx.ellipse(0, 0, p.size, p.size * 0.55, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      gl3d.drawMesh('plane', {
+        x: p.x, y: p.h, z: p.y,
+        rx: Math.sin(timeSec * 2.2 + p.phase) * 0.8,
+        ry: timeSec * 1.5 + p.phase,
+        rz: Math.cos(timeSec * 1.7 + p.phase) * 0.6,
+        sx: p.size * 1.5, sy: 1, sz: p.size * 0.9,
+        color: '#fbcfe8', emissive: '#f9a8d4', emissiveIntensity: 0.25,
+        alpha: 0.88, doubleSided: true
+      });
     }
   }
 
-  function drawAmbientTint(ctx, themeName) {
-    const theme = THEMES[themeName] || THEMES.night;
-    if (theme.ambientTint !== 'rgba(255, 255, 255, 0.0)') {
-      ctx.fillStyle = theme.ambientTint;
-      ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
-    }
+  function drawWalkTarget(gl3d, walkTarget, timeSec) {
+    if (!walkTarget) return;
+    const base = getGroundHeight(walkTarget.x, walkTarget.y);
+    const pulse = 13 + Math.sin(timeSec * 8) * 3;
+    gl3d.drawMesh('ring', {
+      x: walkTarget.x, y: base + 0.45, z: walkTarget.y,
+      sx: pulse, sy: 1, sz: pulse,
+      color: '#38bdf8', emissive: '#38bdf8', emissiveIntensity: 0.8,
+      alpha: 0.78, noDepthWrite: true
+    });
   }
 
   root.WorldRenderer = {
+    getThemeEnv,
+    getGroundHeight,
     drawGround,
     drawBuilding,
     drawToriiGate,
     drawInteractable,
+    drawInteractablePromptOverlay,
     drawTree,
     drawOverheadLanterns,
     drawTrainOverpass,
     drawSakuraPetals,
-    drawAmbientTint,
-    drawRoundedRect
+    drawWalkTarget
   };
 })(window);

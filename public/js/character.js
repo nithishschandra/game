@@ -25,50 +25,112 @@
     ctx.closePath();
   }
 
-  function drawCharacter(ctx, c, timeSec, isSelf, isSelected) {
+  function dirToYaw(dir) {
+    if (dir === 'right') return Math.PI / 2;
+    if (dir === 'up') return Math.PI;
+    if (dir === 'left') return -Math.PI / 2;
+    return 0; // down -> +Z toward camera
+  }
+
+  function drawCharacter(gl3d, c, timeSec, isSelf, isSelected, opts = {}) {
+    const groundY =
+      opts.groundY !== undefined
+        ? opts.groundY
+        : root.WorldRenderer
+        ? root.WorldRenderer.getGroundHeight(c.x, c.y)
+        : 0;
+
     const isSitting = Boolean(c.sittingOn);
     const isMoving = Boolean(c.moving) && !isSitting;
     const stride = isMoving ? Math.sin(timeSec * 14) : 0;
-    const bob = isMoving ? Math.abs(Math.cos(timeSec * 14)) * 2.5 : Math.sin(timeSec * 2.5 + c.x) * 0.6;
-    const seatDrop = isSitting ? 4 : 0;
+    const bob = isMoving ? Math.abs(Math.cos(timeSec * 14)) * 2.2 : Math.sin(timeSec * 2.5 + (c.x || 0)) * 0.45;
+    const seatDrop = isSitting ? 4.5 : 0;
 
-    ctx.save();
-    ctx.translate(c.x, c.y);
+    // Smooth yaw interpolation
+    const targetYaw = opts.yawOverride !== undefined ? opts.yawOverride : dirToYaw(c.dir);
+    if (opts.yawOverride !== undefined) {
+      c._yaw = targetYaw;
+    } else if (typeof c._yaw !== 'number') {
+      c._yaw = targetYaw;
+    } else {
+      const diff = Math.atan2(Math.sin(targetYaw - c._yaw), Math.cos(targetYaw - c._yaw));
+      c._yaw += diff * 0.22;
+    }
+    const yaw = c._yaw;
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
 
-    // Selection or self ring
-    if (isSelected) {
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.ellipse(0, 12, 18, 9, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    } else if (isSelf) {
-      ctx.strokeStyle = 'rgba(244, 114, 182, 0.55)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.ellipse(0, 12, 16, 8, 0, 0, Math.PI * 2);
-      ctx.stroke();
+    const cx = opts.worldX !== undefined ? opts.worldX : c.x;
+    const cz = opts.worldZ !== undefined ? opts.worldZ : c.y;
+    const bodyBaseY = groundY + bob - seatDrop;
+
+    function part(mesh, lx, ly, lz, sx, sy, sz, color, extra = {}) {
+      const wx = cx + lx * cosY + lz * sinY;
+      const wz = cz - lx * sinY + lz * cosY;
+      const wy = bodyBaseY + ly;
+      gl3d.drawMesh(mesh, {
+        x: wx,
+        y: wy,
+        z: wz,
+        rx: extra.rx || 0,
+        ry: yaw + (extra.ry || 0),
+        rz: extra.rz || 0,
+        sx,
+        sy,
+        sz,
+        color,
+        emissive: extra.emissive,
+        emissiveIntensity: extra.emissiveIntensity,
+        spec: extra.spec !== undefined ? extra.spec : 0.14,
+        alpha: extra.alpha,
+        noDepthWrite: extra.noDepthWrite
+      });
     }
 
-    // Ground shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
-    ctx.beginPath();
-    ctx.ellipse(0, 12, 13, 6.5, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Selection or self ground ring
+    if (!opts.hideRings) {
+      if (isSelected) {
+        gl3d.drawMesh('ring', {
+          x: cx, y: groundY + 0.45, z: cz,
+          sx: 18, sy: 1, sz: 18,
+          color: '#38bdf8', emissive: '#38bdf8', emissiveIntensity: 0.75,
+          alpha: 0.9, noDepthWrite: true
+        });
+      } else if (isSelf) {
+        gl3d.drawMesh('ring', {
+          x: cx, y: groundY + 0.42, z: cz,
+          sx: 16, sy: 1, sz: 16,
+          color: '#f472b6', emissive: '#f472b6', emissiveIntensity: 0.65,
+          alpha: 0.7, noDepthWrite: true
+        });
+      }
+    }
 
-    ctx.translate(0, -bob + seatDrop);
+    // Soft ground shadow
+    gl3d.drawMesh('cylinder', {
+      x: cx, y: groundY + 0.3, z: cz,
+      sx: 22, sy: 0.3, sz: 22,
+      color: '#000000', alpha: 0.34, noDepthWrite: true
+    });
 
     // Legs / feet
-    ctx.fillStyle = c.outfit === 'yukata' || c.outfit === 'shrine' ? '#f8fafc' : '#1e293b';
+    const legColor = c.outfit === 'yukata' || c.outfit === 'shrine' ? '#f8fafc' : '#1e293b';
     if (!isSitting) {
-      ctx.fillRect(-6, 4 + stride * 2.5, 5, 8);
-      ctx.fillRect(1, 4 - stride * 2.5, 5, 8);
+      const legSwing = stride * 0.55;
+      part('box', -3.6, 5.5, Math.sin(legSwing) * 2.5, 4.8, 10, 5.5, legColor, { rx: legSwing });
+      part('box', 3.6, 5.5, -Math.sin(legSwing) * 2.5, 4.8, 10, 5.5, legColor, { rx: -legSwing });
+      // Shoes
+      part('box', -3.6, 1.3, Math.sin(legSwing) * 3.5 + 1.0, 5.2, 2.8, 7.2, '#0f172a', { rx: legSwing * 0.5 });
+      part('box', 3.6, 1.3, -Math.sin(legSwing) * 3.5 + 1.0, 5.2, 2.8, 7.2, '#0f172a', { rx: -legSwing * 0.5 });
     } else {
-      ctx.fillRect(-7, 5, 5, 5);
-      ctx.fillRect(2, 5, 5, 5);
+      // Bent sitting legs
+      part('box', -3.8, 6.2, 4.0, 4.8, 5.0, 9.0, legColor);
+      part('box', 3.8, 6.2, 4.0, 4.8, 5.0, 9.0, legColor);
+      part('box', -3.8, 3.0, 7.6, 4.8, 5.0, 4.5, '#0f172a');
+      part('box', 3.8, 3.0, 7.6, 4.8, 5.0, 4.5, '#0f172a');
     }
 
-    // Torso / outfit
+    // Torso / Outfit
     const outfitPrimary = {
       hoodie: c.accentColor || '#f472b6',
       seifuku: '#1e3a8a',
@@ -79,203 +141,180 @@
       chef: '#f8fafc'
     }[c.outfit] || c.accentColor || '#f472b6';
 
-    ctx.fillStyle = outfitPrimary;
-    drawRoundedRect(ctx, -10, -12, 20, 18, 6);
-    ctx.fill();
-
-    // Outfit trim detail
-    if (c.outfit === 'seifuku') {
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(-7, -11, 14, 4);
-      ctx.fillStyle = c.accentColor || '#ef4444';
-      ctx.fillRect(-2, -8, 4, 6);
+    if (c.outfit === 'shrine') {
+      // White top + wide crimson hakama skirt
+      part('box', 0, 20.5, 0, 15.5, 9, 10, '#f8fafc');
+      part('cylinder', 0, 12.5, 0, 18.5, 11, 13, '#dc2626');
     } else if (c.outfit === 'yukata') {
-      ctx.strokeStyle = '#fde68a';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-8, -10);
-      ctx.lineTo(8, 2);
-      ctx.stroke();
-      ctx.fillStyle = '#fbbf24';
-      ctx.fillRect(-10, -1, 20, 4);
-    } else if (c.outfit === 'techwear') {
-      ctx.fillStyle = c.accentColor || '#38bdf8';
-      ctx.fillRect(-9, -6, 18, 3);
-    } else if (c.outfit === 'cafe') {
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(-7, -6, 14, 11);
-    } else if (c.outfit === 'shrine') {
-      ctx.fillStyle = '#f8fafc';
-      drawRoundedRect(ctx, -9, -12, 18, 9, 4);
-      ctx.fill();
-    } else if (c.outfit === 'chef') {
-      ctx.fillStyle = c.accentColor || '#fb7185';
-      ctx.fillRect(-7, -5, 14, 10);
+      part('cylinder', 0, 17, 0, 17, 16, 12, outfitPrimary);
+      // Gold obi sash
+      part('cylinder', 0, 14.5, 0, 17.8, 4.2, 12.6, '#fbbf24');
+      // Collar wrap
+      part('box', 0, 22.5, 4.5, 7, 5, 2.5, '#fde68a');
+    } else {
+      part('box', 0, 17.5, 0, 16, 15, 10.5, outfitPrimary);
+
+      if (c.outfit === 'hoodie') {
+        // Hood folded behind neck
+        part('sphere', 0, 24.5, -5.2, 12, 6.5, 8, outfitPrimary);
+        part('box', 0, 14, 5.4, 9, 5, 1.5, '#f8fafc', { alpha: 0.28 });
+      } else if (c.outfit === 'seifuku') {
+        part('box', 0, 22.5, 4.6, 12, 4.5, 2.5, '#f8fafc');
+        part('box', 0, 19.5, 5.7, 3.2, 6, 1.4, c.accentColor || '#ef4444');
+        // Pleated skirt hem
+        part('cylinder', 0, 10.5, 0, 17.5, 4.5, 12, '#1e3a8a');
+      } else if (c.outfit === 'techwear') {
+        part('box', 0, 18.5, 5.4, 15, 2.8, 1.4, c.accentColor || '#38bdf8', {
+          emissive: c.accentColor || '#38bdf8', emissiveIntensity: 0.65
+        });
+        part('cylinder', 0, 25.5, -1, 12.5, 4, 10.5, '#1e293b');
+      } else if (c.outfit === 'cafe') {
+        // White Kissaten apron
+        part('box', 0, 15.5, 5.4, 12.5, 11.5, 1.5, '#f8fafc');
+      } else if (c.outfit === 'chef') {
+        part('box', 0, 15.5, 5.4, 12.5, 10, 1.5, c.accentColor || '#fb7185');
+      }
     }
 
-    // Held vending machine drink badge
+    // Swinging 3D Arms
+    const armSwing = isSitting ? -0.35 : -stride * 0.55;
+    const armCol = c.outfit === 'shrine' ? '#f8fafc' : outfitPrimary;
+    part('box', -10.2, 17.5, Math.sin(armSwing) * 2.5, 4.2, 12, 4.5, armCol, { rx: armSwing, rz: 0.08 });
+    part('box', 10.2, 17.5, -Math.sin(armSwing) * 2.5, 4.2, 12, 4.5, armCol, { rx: -armSwing, rz: -0.08 });
+    // Hands
+    part('sphere', -10.5, 11.2, Math.sin(armSwing) * 4.5, 4, 4, 4, '#fde2c8');
+    part('sphere', 10.5, 11.2, -Math.sin(armSwing) * 4.5, 4, 4, 4, '#fde2c8');
+
+    // Held vending drink in right hand
     if (c.itemBadge) {
-      ctx.font = '13px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(c.itemBadge, 14, -4);
+      part('cylinder', 11.5, 12.5, 3.5, 4, 6.5, 4, '#38bdf8', {
+        emissive: '#38bdf8', emissiveIntensity: 0.35, spec: 0.5
+      });
     }
 
     // Head
-    ctx.fillStyle = '#fde2c8';
-    ctx.beginPath();
-    ctx.arc(0, -21, 11.5, 0, Math.PI * 2);
-    ctx.fill();
+    part('sphere', 0, 32.5, 0, 19.5, 18.5, 18.5, '#fde2c8', { spec: 0.08 });
 
-    // Eyes based on facing direction
-    if (c.dir !== 'up') {
-      const eyeOffsetX = c.dir === 'left' ? -3.5 : c.dir === 'right' ? 3.5 : 0;
-      ctx.fillStyle = '#0f172a';
-      ctx.beginPath();
-      ctx.arc(-4 + eyeOffsetX, -20, 1.7, 0, Math.PI * 2);
-      ctx.arc(4 + eyeOffsetX, -20, 1.7, 0, Math.PI * 2);
-      ctx.fill();
+    // Eyes & Blush on front (+Z) face
+    part('sphere', -3.6, 32.2, 8.7, 2.5, 3.1, 1.6, '#0f172a', { spec: 0.5 });
+    part('sphere', 3.6, 32.2, 8.7, 2.5, 3.1, 1.6, '#0f172a', { spec: 0.5 });
+    part('sphere', -5.7, 29.8, 8.2, 3.2, 1.6, 1.2, '#f472b6', { alpha: 0.65 });
+    part('sphere', 5.7, 29.8, 8.2, 3.2, 1.6, 1.2, '#f472b6', { alpha: 0.65 });
 
-      // Subtle blush
-      ctx.fillStyle = 'rgba(244, 114, 182, 0.45)';
-      ctx.beginPath();
-      ctx.ellipse(-6 + eyeOffsetX, -17, 2.3, 1.2, 0, 0, Math.PI * 2);
-      ctx.ellipse(6 + eyeOffsetX, -17, 2.3, 1.2, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    // 3D Hairstyles
+    const hairCol = c.hairColor || '#1e293b';
+    // Base top hair crown
+    part('sphere', 0, 35.8, -1.0, 20.8, 15, 20.5, hairCol, { spec: 0.2 });
 
-    // Hair
-    ctx.fillStyle = c.hairColor || '#1e293b';
     if (c.hairStyle === 'long') {
-      drawRoundedRect(ctx, -12.5, -33, 25, 22, 10);
-      ctx.fill();
-      if (c.dir !== 'up') {
-        ctx.fillStyle = '#fde2c8';
-        ctx.beginPath();
-        ctx.arc(0, -20, 9.5, 0, Math.PI);
-        ctx.fill();
-        ctx.fillStyle = '#0f172a';
-        const ex = c.dir === 'left' ? -3 : c.dir === 'right' ? 3 : 0;
-        ctx.beginPath();
-        ctx.arc(-3.5 + ex, -19.5, 1.6, 0, Math.PI * 2);
-        ctx.arc(3.5 + ex, -19.5, 1.6, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      // Flowing back hair & side framing locks
+      part('box', 0, 26.5, -6.5, 20, 19, 8, hairCol, { spec: 0.2 });
+      part('box', -8.8, 29.5, 3.2, 3.6, 12, 4.5, hairCol, { spec: 0.2 });
+      part('box', 8.8, 29.5, 3.2, 3.6, 12, 4.5, hairCol, { spec: 0.2 });
     } else if (c.hairStyle === 'bob') {
-      ctx.beginPath();
-      ctx.arc(0, -24, 12.5, Math.PI * 0.9, Math.PI * 2.1);
-      ctx.fill();
-      ctx.fillRect(-12, -25, 4, 11);
-      ctx.fillRect(8, -25, 4, 11);
+      part('box', 0, 30.8, -5.8, 20.6, 11, 8.5, hairCol, { spec: 0.2 });
+      part('box', -8.8, 30.8, 2.6, 3.8, 10, 5.5, hairCol, { spec: 0.2 });
+      part('box', 8.8, 30.8, 2.6, 3.8, 10, 5.5, hairCol, { spec: 0.2 });
     } else if (c.hairStyle === 'spiky') {
-      ctx.beginPath();
-      ctx.arc(0, -24, 12, Math.PI, Math.PI * 2);
-      ctx.lineTo(13, -29);
-      ctx.lineTo(7, -34);
-      ctx.lineTo(2, -31);
-      ctx.lineTo(-2, -37);
-      ctx.lineTo(-8, -32);
-      ctx.lineTo(-14, -30);
-      ctx.closePath();
-      ctx.fill();
+      const spikes = [
+        { x: 0, y: 44.5, z: 0, rx: 0, rz: 0, s: 7, h: 10 },
+        { x: -6.5, y: 42.5, z: 1, rx: 0.2, rz: 0.55, s: 6.5, h: 9.5 },
+        { x: 6.5, y: 42.5, z: 1, rx: 0.2, rz: -0.55, s: 6.5, h: 9.5 },
+        { x: -4.5, y: 41.5, z: -5.5, rx: -0.5, rz: 0.35, s: 6.5, h: 9 },
+        { x: 4.5, y: 41.5, z: -5.5, rx: -0.5, rz: -0.35, s: 6.5, h: 9 },
+        { x: 0, y: 40.5, z: 6.5, rx: 0.65, rz: 0, s: 6, h: 8 }
+      ];
+      for (const sp of spikes) {
+        part('cone', sp.x, sp.y, sp.z, sp.s, sp.h, sp.s, hairCol, { rx: sp.rx, rz: sp.rz, spec: 0.2 });
+      }
     } else if (c.hairStyle === 'ponytail') {
-      ctx.beginPath();
-      ctx.arc(0, -24, 12, Math.PI * 0.95, Math.PI * 2.05);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(c.dir === 'right' ? -11 : 11, -24, 5, 9, c.dir === 'right' ? 0.3 : -0.3, 0, Math.PI * 2);
-      ctx.fill();
-    } else {
-      // short
-      ctx.beginPath();
-      ctx.arc(0, -24, 12, Math.PI * 0.92, Math.PI * 2.08);
-      ctx.fill();
+      // Back hair tie + flowing tail
+      part('sphere', 0, 35.5, -10.5, 5, 5, 5, c.accentColor || '#f472b6');
+      part('cone', 0, 29.5, -13.5, 7.5, 16, 7.5, hairCol, { rx: 2.75, spec: 0.2 });
     }
 
-    // Accessories
+    // 3D Accessories
     if (c.accessory === 'headphones') {
-      ctx.strokeStyle = c.accentColor || '#38bdf8';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(0, -22, 13, Math.PI * 1.05, Math.PI * 1.95);
-      ctx.stroke();
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(-14, -25, 4, 8);
-      ctx.fillRect(10, -25, 4, 8);
-    } else if (c.accessory === 'glasses' && c.dir !== 'up') {
-      const ex = c.dir === 'left' ? -3 : c.dir === 'right' ? 3 : 0;
-      ctx.strokeStyle = '#e2e8f0';
-      ctx.lineWidth = 1.4;
-      ctx.strokeRect(-7.5 + ex, -22.5, 6, 4.5);
-      ctx.strokeRect(1.5 + ex, -22.5, 6, 4.5);
-      ctx.beginPath();
-      ctx.moveTo(-1.5 + ex, -20.5);
-      ctx.lineTo(1.5 + ex, -20.5);
-      ctx.stroke();
+      const hpCol = c.accentColor || '#38bdf8';
+      part('box', 0, 42.8, 0, 18.5, 2.5, 3.2, hpCol, { emissive: hpCol, emissiveIntensity: 0.35, spec: 0.5 });
+      part('box', -10.2, 38.2, 0, 2.5, 9, 3.2, hpCol, { spec: 0.5 });
+      part('box', 10.2, 38.2, 0, 2.5, 9, 3.2, hpCol, { spec: 0.5 });
+      part('cylinder', -10.8, 33.2, 0, 5.5, 4, 7.2, '#0f172a', { rz: Math.PI / 2, spec: 0.4 });
+      part('cylinder', 10.8, 33.2, 0, 5.5, 4, 7.2, '#0f172a', { rz: Math.PI / 2, spec: 0.4 });
+    } else if (c.accessory === 'glasses') {
+      part('box', -3.8, 32.3, 9.7, 5.8, 3.8, 1.0, '#e2e8f0', { spec: 0.7 });
+      part('box', 3.8, 32.3, 9.7, 5.8, 3.8, 1.0, '#e2e8f0', { spec: 0.7 });
+      part('box', 0, 32.5, 9.7, 2.4, 1.0, 1.0, '#e2e8f0');
     } else if (c.accessory === 'catears') {
-      ctx.fillStyle = c.hairColor || '#1e293b';
-      ctx.beginPath();
-      ctx.moveTo(-10, -29);
-      ctx.lineTo(-12, -40);
-      ctx.lineTo(-3, -33);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(10, -29);
-      ctx.lineTo(12, -40);
-      ctx.lineTo(3, -33);
-      ctx.fill();
+      part('cone', -6.2, 43.2, 1.2, 6.2, 8.2, 5.2, hairCol, { rz: 0.24 });
+      part('cone', 6.2, 43.2, 1.2, 6.2, 8.2, 5.2, hairCol, { rz: -0.24 });
+      part('cone', -6.0, 42.6, 2.4, 3.4, 5.0, 2.5, '#f472b6', { rz: 0.24 });
+      part('cone', 6.0, 42.6, 2.4, 3.4, 5.0, 2.5, '#f472b6', { rz: -0.24 });
     } else if (c.accessory === 'kitsune') {
-      ctx.fillStyle = '#f8fafc';
-      ctx.beginPath();
-      ctx.ellipse(8, -32, 6, 5, 0.3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#ef4444';
-      ctx.fillRect(6, -33, 4, 1.5);
+      part('sphere', 7.2, 39.8, 5.5, 8.5, 7.2, 4.2, '#f8fafc', { ry: 0.45, rz: -0.25, spec: 0.3 });
+      part('cone', 5.2, 43.6, 5.5, 3.2, 4.2, 2.8, '#f8fafc', { ry: 0.45, rz: 0.1 });
+      part('cone', 9.2, 43.0, 4.2, 3.2, 4.2, 2.8, '#f8fafc', { ry: 0.45, rz: -0.4 });
+      part('box', 7.2, 39.8, 7.6, 4.5, 1.5, 0.8, '#ef4444', { ry: 0.45, rz: -0.25 });
     } else if (c.accessory === 'headband') {
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(-11.5, -28, 23, 3.5);
+      part('cylinder', 0, 36.8, 0.2, 20.6, 2.6, 19.6, '#f8fafc');
     } else if (c.accessory === 'ribbon') {
-      ctx.fillStyle = '#ef4444';
-      ctx.beginPath();
-      ctx.arc(0, -34, 4, 0, Math.PI * 2);
-      ctx.fill();
+      part('box', -2.6, 43.2, -1, 5.2, 3.2, 2.4, '#ef4444', { rz: 0.25 });
+      part('box', 2.6, 43.2, -1, 5.2, 3.2, 2.4, '#ef4444', { rz: -0.25 });
+      part('sphere', 0, 43.2, -0.5, 3.2, 3.2, 3.2, '#dc2626');
     }
+  }
+
+  function drawCharacterOverlay(ctx, projFeet, projHead, c, isSelf, bubbles, activeEmote, nowMs) {
+    if (!projHead || !projHead.visible) return;
+
+    const cx = projHead.x;
+    const footX = projFeet ? projFeet.x : cx;
+    const footY = projFeet ? projFeet.y : projHead.y + 44;
 
     // Nameplate below feet
     const displayName = c.isNpc ? `${c.name} [NPC]` : c.name;
+    ctx.save();
     ctx.font = '600 11px "Segoe UI", sans-serif';
-    const nameW = ctx.measureText(displayName).width + 12;
-    ctx.fillStyle = isSelf ? 'rgba(244, 114, 182, 0.9)' : c.isNpc ? 'rgba(245, 158, 11, 0.85)' : 'rgba(15, 23, 42, 0.78)';
-    drawRoundedRect(ctx, -nameW / 2, 18 - seatDrop + bob, nameW, 18, 9);
+    const nameW = ctx.measureText(displayName).width + 14;
+    const ny = footY + 14;
+    ctx.fillStyle = isSelf
+      ? 'rgba(244, 114, 182, 0.92)'
+      : c.isNpc
+      ? 'rgba(245, 158, 11, 0.88)'
+      : 'rgba(15, 23, 42, 0.82)';
+    drawRoundedRect(ctx, footX - nameW / 2, ny - 9, nameW, 18, 9);
     ctx.fill();
     ctx.fillStyle = isSelf ? '#0f172a' : '#f8fafc';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(displayName, 0, 27 - seatDrop + bob);
+    ctx.fillText(displayName, footX, ny);
 
-    // Optional status sub-badge
     if (c.status) {
       ctx.font = '500 9.5px "Segoe UI", sans-serif';
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.95)';
-      ctx.fillText(c.status, 0, 42 - seatDrop + bob);
+      ctx.fillStyle = 'rgba(203, 213, 225, 0.95)';
+      ctx.fillText(c.status, footX, ny + 15);
     }
 
+    // Held item emoji badge beside character
+    if (c.itemBadge) {
+      ctx.font = '15px sans-serif';
+      ctx.fillText(c.itemBadge, cx + 22, (projHead.y + footY) * 0.5);
+    }
     ctx.restore();
-  }
 
-  function drawSpeechAndEmotes(ctx, c, bubbles, activeEmote, nowMs) {
-    let baseY = c.y - 48;
+    let baseY = projHead.y - 12;
 
     // Typing indicator bubble
     if (c.typing) {
       ctx.save();
       ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
-      drawRoundedRect(ctx, c.x - 20, baseY - 24, 40, 22, 11);
+      drawRoundedRect(ctx, cx - 20, baseY - 24, 40, 22, 11);
       ctx.fill();
       for (let i = 0; i < 3; i++) {
         const pulse = Math.sin(nowMs / 160 - i * 0.9) * 2;
         ctx.fillStyle = '#475569';
         ctx.beginPath();
-        ctx.arc(c.x - 8 + i * 8, baseY - 13 + pulse, 2.3, 0, Math.PI * 2);
+        ctx.arc(cx - 8 + i * 8, baseY - 13 + pulse, 2.3, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
@@ -285,13 +324,13 @@
     // Active floating emote
     if (activeEmote && nowMs - activeEmote.startedAt < 2400) {
       const t = (nowMs - activeEmote.startedAt) / 2400;
-      const lift = t * 26;
+      const lift = t * 28;
       const alpha = t < 0.75 ? 1 : 1 - (t - 0.75) / 0.25;
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.font = '24px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(EMOTE_ICONS[activeEmote.emote] || '✨', c.x, baseY - 8 - lift);
+      ctx.fillText(EMOTE_ICONS[activeEmote.emote] || '✨', cx, baseY - 8 - lift);
       ctx.restore();
     }
 
@@ -314,7 +353,7 @@
       const boxH = lines.length * lineH + 12;
 
       ctx.globalAlpha = alpha;
-      const bx = c.x - boxW / 2;
+      const bx = cx - boxW / 2;
       const by = offsetY - boxH;
 
       ctx.fillStyle = b.isWhisper ? 'rgba(109, 40, 217, 0.94)' : 'rgba(255, 255, 255, 0.96)';
@@ -325,13 +364,12 @@
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      // Little speech tail on bottom-most bubble
       if (idx === bubbles.length - 1) {
         ctx.fillStyle = b.isWhisper ? 'rgba(109, 40, 217, 0.94)' : 'rgba(255, 255, 255, 0.96)';
         ctx.beginPath();
-        ctx.moveTo(c.x - 5, offsetY);
-        ctx.lineTo(c.x + 5, offsetY);
-        ctx.lineTo(c.x, offsetY + 6);
+        ctx.moveTo(cx - 5, offsetY);
+        ctx.lineTo(cx + 5, offsetY);
+        ctx.lineTo(cx, offsetY + 6);
         ctx.closePath();
         ctx.fill();
       }
@@ -340,7 +378,7 @@
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       for (let li = 0; li < lines.length; li++) {
-        ctx.fillText(lines[li], c.x, by + 8 + li * lineH + lineH / 2 - 2);
+        ctx.fillText(lines[li], cx, by + 8 + li * lineH + lineH / 2 - 2);
       }
 
       offsetY = by - 6;
@@ -360,7 +398,6 @@
       } else {
         if (current) lines.push(current);
         if (ctx.measureText(word).width > maxWidth) {
-          // Break very long token cleanly
           let slice = '';
           for (const ch of word) {
             if (ctx.measureText(slice + ch).width > maxWidth) {
@@ -382,7 +419,7 @@
 
   root.CharacterRenderer = {
     drawCharacter,
-    drawSpeechAndEmotes,
+    drawCharacterOverlay,
     EMOTE_ICONS
   };
 })(window);

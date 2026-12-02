@@ -11,24 +11,29 @@
   } = window.WorldData;
 
   const {
+    getThemeEnv,
+    getGroundHeight,
     drawGround,
     drawBuilding,
     drawToriiGate,
     drawInteractable,
+    drawInteractablePromptOverlay,
     drawTree,
     drawOverheadLanterns,
     drawTrainOverpass,
     drawSakuraPetals,
-    drawAmbientTint
+    drawWalkTarget
   } = window.WorldRenderer;
 
-  const { drawCharacter, drawSpeechAndEmotes } = window.CharacterRenderer;
+  const { drawCharacter, drawCharacterOverlay } = window.CharacterRenderer;
 
   // DOM Elements
   const canvas = document.getElementById('gameCanvas');
-  const ctx = canvas.getContext('2d');
+  const gl3d = window.GL3D.createEngine(canvas);
+  const overlayCanvas = document.getElementById('overlayCanvas');
+  const overlayCtx = overlayCanvas.getContext('2d');
   const previewCanvas = document.getElementById('previewCanvas');
-  const previewCtx = previewCanvas.getContext('2d');
+  const previewGL = window.GL3D.createEngine(previewCanvas);
   const minimapCanvas = document.getElementById('minimapCanvas');
   const minimapCtx = minimapCanvas.getContext('2d');
 
@@ -96,7 +101,7 @@
   let typingTimeout = null;
   let isTyping = false;
 
-  const camera = { x: 0, y: 0 };
+  const camera = { x: 580, y: 540, zoom: 1.0 };
 
   const LANDMARK_COORDS = {
     station: { x: 520, y: 520 },
@@ -109,21 +114,50 @@
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.floor(window.innerWidth * dpr);
     canvas.height = Math.floor(window.innerHeight * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    overlayCanvas.width = Math.floor(window.innerWidth * dpr);
+    overlayCanvas.height = Math.floor(window.innerHeight * dpr);
+    overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
   window.addEventListener('resize', resizeCanvas);
   resizeCanvas();
 
-  // Live preview rendering in join modal
+  // Live 3D preview rendering in join modal
   function renderPreview(now) {
-    if (!joined) {
-      previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
-      // Subtle night backdrop
-      const grad = previewCtx.createLinearGradient(0, 0, 0, previewCanvas.height);
-      grad.addColorStop(0, '#1e1b4b');
-      grad.addColorStop(1, '#0f172a');
-      previewCtx.fillStyle = grad;
-      previewCtx.fillRect(0, 0, previewCanvas.width, previewCanvas.height);
+    if (!joined && previewGL) {
+      const timeSec = now / 1000;
+      const previewEnv = {
+        skyTop: [0.09, 0.08, 0.22],
+        skyHorizon: [0.16, 0.14, 0.34],
+        fogColor: [0.12, 0.11, 0.27],
+        fogNear: 200,
+        fogFar: 600,
+        lightDir: [0.45, 0.78, 0.55],
+        lightColor: [0.95, 0.92, 1.0],
+        skyAmbient: [0.42, 0.4, 0.62],
+        groundAmbient: [0.22, 0.2, 0.34]
+      };
+      previewGL.beginFrame(
+        previewCanvas.width,
+        previewCanvas.height,
+        [0, 34, 92],
+        [0, 21, 0],
+        38,
+        previewEnv
+      );
+
+      // Glowing 3D avatar pedestal
+      previewGL.drawMesh('cylinder', {
+        x: 0, y: -2.2, z: 0,
+        sx: 38, sy: 4.4, sz: 38,
+        color: '#1e293b', spec: 0.35
+      });
+      previewGL.drawMesh('ring', {
+        x: 0, y: 0.2, z: 0,
+        sx: 20, sy: 1, sz: 20,
+        color: accentColorInput.value || '#f472b6',
+        emissive: accentColorInput.value || '#f472b6',
+        emissiveIntensity: 0.75
+      });
 
       const previewChar = {
         id: 'preview',
@@ -134,12 +168,18 @@
         accentColor: accentColorInput.value,
         accessory: accessorySelect.value,
         status: statusInput.value.trim(),
-        x: previewCanvas.width / 2,
-        y: previewCanvas.height / 2 + 12,
+        x: 0,
+        y: 0,
         dir: 'down',
         moving: true
       };
-      drawCharacter(previewCtx, previewChar, now / 1000, true, false);
+      drawCharacter(previewGL, previewChar, timeSec, false, false, {
+        groundY: 0,
+        worldX: 0,
+        worldZ: 0,
+        yawOverride: Math.sin(timeSec * 0.95) * 0.52,
+        hideRings: true
+      });
     }
     requestAnimationFrame(renderPreview);
   }
@@ -207,17 +247,11 @@
         minimapWrap.classList.remove('hidden');
         chatPanel.classList.remove('hidden');
 
-        // Snap camera immediately to self
+        // Snap 3D camera immediately to self
         const me = players.get(selfId);
         if (me) {
-          camera.x =
-            window.innerWidth >= WORLD_WIDTH
-              ? -(window.innerWidth - WORLD_WIDTH) / 2
-              : Math.max(0, Math.min(WORLD_WIDTH - window.innerWidth, me.x - window.innerWidth / 2));
-          camera.y =
-            window.innerHeight >= WORLD_HEIGHT
-              ? -(window.innerHeight - WORLD_HEIGHT) / 2
-              : Math.max(0, Math.min(WORLD_HEIGHT - window.innerHeight, me.y - window.innerHeight / 2));
+          camera.x = me.x;
+          camera.y = me.y;
         }
 
         if (Array.isArray(msg.history)) {
@@ -652,25 +686,45 @@
     keys.delete(e.key.toLowerCase());
   });
 
-  canvas.addEventListener('click', (e) => {
-    if (!joined) return;
-    const rect = canvas.getBoundingClientRect();
-    const worldX = e.clientX - rect.left + camera.x;
-    const worldY = e.clientY - rect.top + camera.y;
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      if (!joined) return;
+      e.preventDefault();
+      camera.zoom = Math.max(0.65, Math.min(1.55, camera.zoom + e.deltaY * 0.0008));
+    },
+    { passive: false }
+  );
 
-    // Check if clicked another player
+  canvas.addEventListener('click', (e) => {
+    if (!joined || !gl3d) return;
+    const rect = canvas.getBoundingClientRect();
+    const clickX = e.clientX - rect.left;
+    const clickY = e.clientY - rect.top;
+
+    // Check if clicked another player's 3D projected hitbox
     for (const [id, p] of players) {
       if (id === selfId) continue;
-      if (Math.hypot(worldX - p.x, worldY - (p.y - 10)) < 26) {
+      const gY = getGroundHeight(p.x, p.y);
+      const pFeet = gl3d.project(p.x, gY, p.y);
+      const pHead = gl3d.project(p.x, gY + 44, p.y);
+      if (!pHead.visible) continue;
+      const cx = (pFeet.x + pHead.x) * 0.5;
+      const cy = (pFeet.y + pHead.y) * 0.5;
+      const hitW = Math.max(24, Math.abs(pFeet.y - pHead.y) * 0.55);
+      const hitH = Math.max(36, Math.abs(pFeet.y - pHead.y) * 0.68);
+      if (Math.abs(clickX - cx) < hitW && Math.abs(clickY - cy) < hitH) {
         selectPlayer(id);
         return;
       }
     }
 
-    // Check if clicked near an interactable while close enough
+    // Check if clicked near an interactable in 3D while close enough
     const me = players.get(selfId);
     for (const spot of INTERACTABLES) {
-      if (Math.hypot(worldX - spot.x, worldY - spot.y) < 26) {
+      const gY = getGroundHeight(spot.x, spot.y);
+      const pSpot = gl3d.project(spot.x, gY + 18, spot.y);
+      if (pSpot.visible && Math.hypot(clickX - pSpot.x, clickY - pSpot.y) < 32) {
         if (me && Math.hypot(me.x - spot.x, me.y - spot.y) < 90) {
           sendPacket({ type: 'interact', targetId: spot.id });
           return;
@@ -678,8 +732,13 @@
       }
     }
 
-    // Otherwise walk to clicked world coordinate
-    walkTarget = resolveCollisions(worldX, worldY);
+    // Otherwise raycast onto 3D ground plane and walk to clicked coordinate
+    const hit = gl3d.raycastGround(e.clientX, e.clientY, rect, 1.5);
+    if (hit) {
+      const clampedX = Math.max(16, Math.min(WORLD_WIDTH - 16, hit.x));
+      const clampedY = Math.max(16, Math.min(WORLD_HEIGHT - 16, hit.z));
+      walkTarget = resolveCollisions(clampedX, clampedY);
+    }
   });
 
   // Main Game Loop
@@ -752,17 +811,9 @@
       }
     }
 
-    // Smooth camera
-    const targetCamX =
-      window.innerWidth >= WORLD_WIDTH
-        ? -(window.innerWidth - WORLD_WIDTH) / 2
-        : Math.max(0, Math.min(WORLD_WIDTH - window.innerWidth, me.x - window.innerWidth / 2));
-    const targetCamY =
-      window.innerHeight >= WORLD_HEIGHT
-        ? -(window.innerHeight - WORLD_HEIGHT) / 2
-        : Math.max(0, Math.min(WORLD_HEIGHT - window.innerHeight, me.y - window.innerHeight / 2));
-    camera.x += (targetCamX - camera.x) * Math.min(1, dt * 8);
-    camera.y += (targetCamY - camera.y) * Math.min(1, dt * 8);
+    // Smooth 3D camera target follow
+    camera.x += (me.x - camera.x) * Math.min(1, dt * 8);
+    camera.y += (me.y - camera.y) * Math.min(1, dt * 8);
 
     // Update HUD zone badge
     const zone = getZoneAt(me.x, me.y);
@@ -771,99 +822,115 @@
   }
 
   function render(dt, nowMs) {
+    if (!gl3d) return;
     const timeSec = nowMs / 1000;
     const w = window.innerWidth;
     const h = window.innerHeight;
+    const env = getThemeEnv(themeName);
 
-    ctx.clearRect(0, 0, w, h);
-    ctx.save();
-    ctx.translate(-camera.x, -camera.y);
-
-    drawGround(ctx, timeSec, themeName);
-
-    // Walk target pulse indicator
-    if (walkTarget) {
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.ellipse(walkTarget.x, walkTarget.y, 12 + Math.sin(timeSec * 8) * 3, 6, 0, 0, Math.PI * 2);
-      ctx.stroke();
+    // Scenic camera orbit behind join screen, or 3rd-person follow in-game
+    let camTargetX = camera.x;
+    let camTargetZ = camera.y;
+    let camEye;
+    let camLook;
+    if (!joined) {
+      camTargetX = 640 + Math.sin(timeSec * 0.14) * 180;
+      camTargetZ = 560 + Math.cos(timeSec * 0.11) * 140;
+      camEye = [camTargetX + Math.sin(timeSec * 0.18) * 120, 295, camTargetZ + 380];
+      camLook = [camTargetX, 32, camTargetZ - 40];
+    } else {
+      const zScale = camera.zoom;
+      camEye = [camTargetX, 295 * zScale, camTargetZ + 360 * zScale];
+      camLook = [camTargetX, 22, camTargetZ - 18];
     }
+
+    gl3d.beginFrame(w, h, camEye, camLook, 44, env);
+
+    // Ground, roads, sidewalks, crosswalks, traffic lights, streetlamps
+    drawGround(gl3d, timeSec, themeName);
 
     const me = players.get(selfId);
     const nearestSpot = getNearestInteractable(me);
 
-    // Collect Y-sorted renderables
-    const renderList = [];
-
+    // Solid buildings first, koi pond after (water translucency)
     for (const b of BUILDINGS) {
-      renderList.push({
-        sortY: b.type === 'pond' ? b.y : b.y + b.h,
-        draw: () => drawBuilding(ctx, b, timeSec, themeName)
-      });
+      if (b.type !== 'pond') drawBuilding(gl3d, b, timeSec, themeName);
+    }
+    for (const b of BUILDINGS) {
+      if (b.type === 'pond') drawBuilding(gl3d, b, timeSec, themeName);
     }
 
-    renderList.push({
-      sortY: 1140,
-      draw: () => drawToriiGate(ctx)
-    });
+    drawToriiGate(gl3d);
 
     for (const spot of INTERACTABLES) {
-      renderList.push({
-        sortY: spot.y,
-        draw: () =>
-          drawInteractable(
-            ctx,
-            spot,
-            occupiedSeats.has(spot.id),
-            nearestSpot && nearestSpot.id === spot.id,
-            timeSec
-          )
-      });
+      drawInteractable(
+        gl3d,
+        spot,
+        occupiedSeats.has(spot.id),
+        nearestSpot && nearestSpot.id === spot.id,
+        timeSec,
+        themeName
+      );
     }
 
     for (const t of TREES) {
-      renderList.push({
-        sortY: t.y + 12,
-        draw: () => drawTree(ctx, t, timeSec)
-      });
+      drawTree(gl3d, t, timeSec);
     }
 
     for (const [, npc] of npcs) {
-      renderList.push({
-        sortY: npc.y + 12,
-        draw: () => drawCharacter(ctx, npc, timeSec, false, false)
-      });
+      drawCharacter(gl3d, npc, timeSec, false, false);
     }
 
     for (const [id, p] of players) {
-      renderList.push({
-        sortY: p.y + 12,
-        draw: () => drawCharacter(ctx, p, timeSec, id === selfId, id === selectedPlayerId)
-      });
+      drawCharacter(gl3d, p, timeSec, id === selfId, id === selectedPlayerId);
     }
 
-    renderList.sort((a, b) => a.sortY - b.sortY);
-    for (const item of renderList) {
-      item.draw();
-    }
+    drawOverheadLanterns(gl3d, timeSec, themeName);
+    drawTrainOverpass(gl3d, timeSec, themeName);
+    drawWalkTarget(gl3d, walkTarget, timeSec);
+    drawSakuraPetals(gl3d, dt, timeSec);
 
-    drawOverheadLanterns(ctx, timeSec, themeName);
-    drawTrainOverpass(ctx, timeSec);
-    drawSakuraPetals(ctx, dt, timeSec);
-    drawAmbientTint(ctx, themeName);
-
-    // Draw speech bubbles and emotes above everything
-    for (const [, npc] of npcs) {
-      drawSpeechAndEmotes(ctx, npc, speechBubbles.get(npc.id), activeEmotes.get(npc.id), nowMs);
-    }
-    for (const [id, p] of players) {
-      drawSpeechAndEmotes(ctx, p, speechBubbles.get(id), activeEmotes.get(id), nowMs);
-    }
-
-    ctx.restore();
+    // Crisp 2D HUD overlay for projected nameplates, speech bubbles, emotes & [E] prompts
+    overlayCtx.clearRect(0, 0, w, h);
 
     if (joined) {
+      if (nearestSpot) {
+        const spotG = getGroundHeight(nearestSpot.x, nearestSpot.y);
+        const spotProj = gl3d.project(nearestSpot.x, spotG + 46, nearestSpot.y);
+        drawInteractablePromptOverlay(overlayCtx, spotProj, nearestSpot, timeSec);
+      }
+
+      const overlayItems = [];
+      for (const [, npc] of npcs) {
+        const gY = getGroundHeight(npc.x, npc.y);
+        const projFeet = gl3d.project(npc.x, gY, npc.y);
+        const projHead = gl3d.project(npc.x, gY + 46, npc.y);
+        overlayItems.push({ entity: npc, isSelf: false, projFeet, projHead });
+      }
+      for (const [id, p] of players) {
+        const gY = getGroundHeight(p.x, p.y);
+        const seatOff = p.sittingOn ? 4.5 : 0;
+        const projFeet = gl3d.project(p.x, gY - seatOff, p.y);
+        const projHead = gl3d.project(p.x, gY + 46 - seatOff, p.y);
+        overlayItems.push({ entity: p, isSelf: id === selfId, projFeet, projHead });
+      }
+
+      // Painter's sort back-to-front by camera depth so nearer bubbles draw on top
+      overlayItems.sort((a, b) => b.projHead.depth - a.projHead.depth);
+      for (const item of overlayItems) {
+        const ent = item.entity;
+        drawCharacterOverlay(
+          overlayCtx,
+          item.projFeet,
+          item.projHead,
+          ent,
+          item.isSelf,
+          speechBubbles.get(ent.id),
+          activeEmotes.get(ent.id),
+          nowMs
+        );
+      }
+
       renderMinimap();
     }
   }
@@ -909,14 +976,16 @@
       minimapCtx.fill();
     }
 
-    // Viewport box
+    // Viewport box centered on camera target
+    const viewW = Math.min(WORLD_WIDTH, window.innerWidth * 0.72 * camera.zoom);
+    const viewH = Math.min(WORLD_HEIGHT, window.innerHeight * 0.72 * camera.zoom);
     minimapCtx.strokeStyle = 'rgba(255,255,255,0.4)';
     minimapCtx.lineWidth = 1;
     minimapCtx.strokeRect(
-      camera.x * sx,
-      camera.y * sy,
-      window.innerWidth * sx,
-      window.innerHeight * sy
+      (camera.x - viewW / 2) * sx,
+      (camera.y - viewH / 2) * sy,
+      viewW * sx,
+      viewH * sy
     );
   }
 
