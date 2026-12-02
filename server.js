@@ -49,6 +49,7 @@ const VALID_ACCESSORIES = new Set([
 ]);
 const VALID_DIRS = new Set(['up', 'down', 'left', 'right']);
 const VALID_EMOTES = new Set(['wave', 'heart', 'laugh', 'ramen', 'tea', 'sakura', 'music', 'sparkle']);
+const VALID_VEHICLES = new Set(['none', 'bicycle', 'bike', 'car', 'police_car', 'police_bike']);
 
 const VENDING_ITEMS = [
   { name: 'Melon Soda', jp: 'メロンソーダ', emoji: '🍈' },
@@ -110,6 +111,9 @@ function createGameServer(options = {}) {
       accentColor: n.accentColor,
       accessory: n.accessory,
       carryingParcel: Boolean(n.carryingParcel),
+      vehicle: n.vehicle || 'none',
+      sellItem: n.sellItem || null,
+      sellGoods: n.sellGoods || null,
       isNpc: true
     };
   }
@@ -137,7 +141,8 @@ function createGameServer(options = {}) {
       typing: Boolean(p.typing),
       itemBadge: p.itemBadge || null,
       status: p.status || '',
-      civicScore: p.civicScore
+      civicScore: p.civicScore,
+      vehicle: p.vehicle || 'none'
     };
   }
 
@@ -197,6 +202,7 @@ function createGameServer(options = {}) {
       typing: false,
       itemBadge: null,
       status: sanitizeText(msg.status, 36),
+      vehicle: VALID_VEHICLES.has(msg.vehicle) ? msg.vehicle : 'none',
       civicScore: 100,
       sprinting: false,
       lastMovedAt: Date.now(),
@@ -302,13 +308,14 @@ function createGameServer(options = {}) {
     }
 
     // Clamp step distance slightly to prevent teleport exploits while allowing smooth sync
+    const maxStep = player.vehicle === 'car' || player.vehicle === 'police_car' ? 240 : 140;
     const dx = msg.x - player.x;
     const dy = msg.y - player.y;
     const dist = Math.hypot(dx, dy);
     let targetX = msg.x;
     let targetY = msg.y;
-    if (dist > 140) {
-      const scale = 140 / dist;
+    if (dist > maxStep) {
+      const scale = maxStep / dist;
       targetX = player.x + dx * scale;
       targetY = player.y + dy * scale;
     }
@@ -329,7 +336,8 @@ function createGameServer(options = {}) {
       player.x,
       player.y,
       player.sprinting && Boolean(msg.moving),
-      Date.now()
+      Date.now(),
+      player.vehicle || 'none'
     );
     if (ruleCheck.violation === 'RED_LIGHT') {
       applyRuleEvent(
@@ -643,6 +651,16 @@ function createGameServer(options = {}) {
           2,
           'Mei-san thanked you for keeping Sakura Park & Koi Pond peaceful (+2 Civic pts)!'
         );
+      } else if (npc.roleType === 'market_vendor') {
+        const badge = npc.sellItem || '🛍️';
+        player.itemBadge = badge;
+        broadcast({ type: 'player_item', id: player.id, itemBadge: badge });
+        broadcast({
+          type: 'system',
+          id: 'sys_' + now + '_' + player.id,
+          text: `${player.name} bought ${badge} ${npc.sellGoods || 'Market Goods'} from ${npc.name} at Market Street!`,
+          timestamp: now
+        });
       }
 
       const line = npc.lines[npc.lineIndex % npc.lines.length];
@@ -709,6 +727,10 @@ function createGameServer(options = {}) {
 
       occupiedSeats.set(spot.id, player.id);
       player.sittingOn = spot.id;
+      if (player.vehicle && player.vehicle !== 'none') {
+        player.vehicle = 'none';
+        broadcast({ type: 'player_vehicle', id: player.id, vehicle: 'none' });
+      }
       player.x = spot.x;
       player.y = spot.y;
       player.dir = spot.dir || 'down';
@@ -762,6 +784,17 @@ function createGameServer(options = {}) {
   function handleUpdateStatus(player, msg) {
     player.status = sanitizeText(msg.status, 36);
     broadcast({ type: 'player_status', id: player.id, status: player.status });
+  }
+
+  function handleVehicle(player, msg) {
+    const nextVehicle = VALID_VEHICLES.has(msg.vehicle) ? msg.vehicle : 'none';
+    if (player.sittingOn && nextVehicle !== 'none' && occupiedSeats.get(player.sittingOn) === player.id) {
+      occupiedSeats.delete(player.sittingOn);
+      broadcast({ type: 'seat_update', seatId: player.sittingOn, playerId: null });
+      player.sittingOn = null;
+    }
+    player.vehicle = nextVehicle;
+    broadcast({ type: 'player_vehicle', id: player.id, vehicle: player.vehicle });
   }
 
   function removePlayer(ws) {
@@ -876,6 +909,9 @@ function createGameServer(options = {}) {
         case 'status':
           handleUpdateStatus(player, msg);
           break;
+        case 'vehicle':
+          handleVehicle(player, msg);
+          break;
       }
     });
 
@@ -964,11 +1000,11 @@ function createGameServer(options = {}) {
         });
       }
 
-      // Check idle roadway loitering rule (> 4 seconds stationary on road)
+      // Check idle roadway loitering rule (> 4 seconds stationary on road for pedestrians)
       for (const [, p] of players) {
-        if (p.sittingOn) continue;
+        if (p.sittingOn || (p.vehicle && p.vehicle !== 'none')) continue;
         if (now - p.lastMovedAt > 4000) {
-          const check = WorldData.evaluatePositionRules(p.x, p.y, false, now);
+          const check = WorldData.evaluatePositionRules(p.x, p.y, false, now, p.vehicle || 'none');
           if (check.onRoad && !check.violation) {
             applyRuleEvent(
               p,

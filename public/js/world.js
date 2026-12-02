@@ -502,7 +502,11 @@
       shrine: 92,
       konbini: 76,
       arcade: 152,
-      bookstore: 112
+      bookstore: 112,
+      vegetable: 72,
+      hotel: 186,
+      school: 124,
+      market: 64
     };
     const wallColors = {
       station: '#1e293b',
@@ -514,7 +518,11 @@
       shrine: '#fef2f2',
       konbini: '#e2e8f0',
       arcade: '#18102b',
-      bookstore: '#2c221b'
+      bookstore: '#2c221b',
+      vegetable: '#263829',
+      hotel: '#1e293b',
+      school: '#e2e8f0',
+      market: '#33241c'
     };
     const roofColors = {
       station: '#334155',
@@ -526,7 +534,11 @@
       shrine: '#7f1d1d',
       konbini: '#0e7490',
       arcade: '#4c1d95',
-      bookstore: '#453220'
+      bookstore: '#453220',
+      vegetable: '#166534',
+      hotel: '#b45309',
+      school: '#0369a1',
+      market: '#991b1b'
     };
 
     const bh = heights[b.type] || 100;
@@ -554,7 +566,13 @@
 
       // Roof architectural style
       const roofY = base + 6 + bh;
-      if (b.type === 'izakaya' || b.type === 'machiya' || b.type === 'bookstore') {
+      if (
+        b.type === 'izakaya' ||
+        b.type === 'machiya' ||
+        b.type === 'bookstore' ||
+        b.type === 'vegetable' ||
+        b.type === 'market'
+      ) {
         // Pitched Kawara Japanese roof + overhang eaves
         gl3d.drawMesh('box', {
           x: cx, y: roofY + 3, z: cz,
@@ -585,11 +603,29 @@
           sx: 38, sy: 14, sz: 30,
           color: '#475569', spec: 0.2
         });
-        if (b.type === 'tower' || b.type === 'karaoke' || b.type === 'arcade') {
+        if (b.type === 'tower' || b.type === 'karaoke' || b.type === 'arcade' || b.type === 'hotel') {
           gl3d.drawMesh('box', {
             x: cx, y: roofY + 11, z: cz,
             sx: b.w * 0.72, sy: 8, sz: b.h * 0.72,
             color: b.accent, emissive: b.accent, emissiveIntensity: 0.35 + 0.5 * glow
+          });
+        }
+        // School rooftop clock tower
+        if (b.type === 'school') {
+          gl3d.drawMesh('box', {
+            x: cx, y: roofY + 22, z: cz,
+            sx: 46, sy: 34, sz: 46,
+            color: '#f8fafc', spec: 0.15
+          });
+          gl3d.drawMesh('hip', {
+            x: cx, y: roofY + 46, z: cz,
+            sx: 56, sy: 18, sz: 56,
+            color: '#0284c7', spec: 0.25
+          });
+          gl3d.drawMesh('cylinder', {
+            x: cx, y: roofY + 24, z: cz + 23.5, rx: Math.PI / 2,
+            sx: 22, sy: 2, sz: 22,
+            color: '#fef08a', emissive: '#fde047', emissiveIntensity: 0.35 * glow
           });
         }
       }
@@ -665,12 +701,64 @@
       }
 
       // Vertical neon blade sign on tall city buildings
-      if (b.type === 'tower' || b.type === 'karaoke' || b.type === 'arcade') {
+      if (b.type === 'tower' || b.type === 'karaoke' || b.type === 'arcade' || b.type === 'hotel') {
         gl3d.drawMesh('box', {
           x: b.x + b.w + 9, y: base + bh * 0.56, z: b.y + b.h - 24,
           sx: 12, sy: bh * 0.62, sz: 18,
           color: b.accent, emissive: b.accent, emissiveIntensity: 0.55 + 0.6 * glow
         });
+      }
+
+      // Hotel golden entrance canopy
+      if (b.type === 'hotel') {
+        gl3d.drawMesh('box', {
+          x: cx, y: base + 34, z: b.y + b.h + 16,
+          sx: b.w * 0.54, sy: 5, sz: 30,
+          color: '#fbbf24', emissive: '#f59e0b', emissiveIntensity: 0.3 + 0.4 * glow, spec: 0.5
+        });
+      }
+
+      // Vegetable store awning & 3D produce crates filled with colorful vegetables
+      if (b.type === 'vegetable') {
+        gl3d.drawMesh('box', {
+          x: cx, y: base + 36, z: b.y + b.h + 9,
+          sx: b.w - 16, sy: 6, sz: 20,
+          color: '#16a34a', spec: 0.15
+        });
+        const produceColors = ['#ef4444', '#4ade80', '#f97316', '#a855f7'];
+        const crateCount = Math.min(4, Math.floor((b.w - 40) / 52));
+        for (let ci = 0; ci < crateCount; ci++) {
+          const crx = b.x + 38 + ci * ((b.w - 76) / Math.max(1, crateCount - 1));
+          gl3d.drawMesh('box', { x: crx, y: base + 9, z: b.y + b.h + 10, sx: 28, sy: 11, sz: 14, color: '#78350f' });
+          gl3d.drawMesh('sphere', { x: crx - 6, y: base + 16, z: b.y + b.h + 10, sx: 8, sy: 7, sz: 8, color: produceColors[ci % 4] });
+          gl3d.drawMesh('sphere', { x: crx + 5, y: base + 16, z: b.y + b.h + 10, sx: 8, sy: 7, sz: 8, color: produceColors[(ci + 1) % 4] });
+        }
+      }
+
+      // Grand Market Street open-air stalls: striped canopies & market tables on BOTH sides
+      if (b.type === 'market') {
+        const stripes = 6;
+        const sw = (b.w - 12) / stripes;
+        for (let si = 0; si < stripes; si++) {
+          const sCol = si % 2 === 0 ? b.accent : '#f8fafc';
+          // North awning facing Grand Market Street (h_st_2)
+          gl3d.drawMesh('box', {
+            x: b.x + 6 + sw / 2 + si * sw, y: base + 38, z: b.y - 10, rx: -0.25,
+            sx: sw - 1, sy: 4, sz: 22, color: sCol
+          });
+          // South awning
+          gl3d.drawMesh('box', {
+            x: b.x + 6 + sw / 2 + si * sw, y: base + 38, z: b.y + b.h + 10, rx: 0.25,
+            sx: sw - 1, sy: 4, sz: 22, color: sCol
+          });
+        }
+        // Market display tables with colorful goods along North street-front
+        for (let ti = 0; ti < 3; ti++) {
+          const tx = b.x + 48 + ti * ((b.w - 96) / 2);
+          gl3d.drawMesh('box', { x: tx, y: base + 11, z: b.y - 11, sx: 38, sy: 12, sz: 16, color: '#92400e' });
+          gl3d.drawMesh('sphere', { x: tx - 8, y: base + 19, z: b.y - 11, sx: 9, sy: 7, sz: 9, color: b.accent });
+          gl3d.drawMesh('sphere', { x: tx + 8, y: base + 19, z: b.y - 11, sx: 9, sy: 7, sz: 9, color: '#fde047' });
+        }
       }
     }
 
@@ -1233,6 +1321,64 @@
     }
   }
 
+  function drawPlayground(gl3d, pg, timeSec) {
+    const base = 2.5;
+    const cx = pg.x + pg.w / 2;
+    const cz = pg.y + pg.h / 2;
+
+    // Soft safety grass mat + wooden sandbox rim
+    gl3d.drawMesh('box', {
+      x: cx, y: base + 0.6, z: cz,
+      sx: pg.w, sy: 1.2, sz: pg.h,
+      color: '#15803d', spec: 0.05
+    });
+    gl3d.drawMesh('box', {
+      x: cx + pg.w * 0.24, y: base + 1.5, z: cz + pg.h * 0.16,
+      sx: 56, sy: 2.2, sz: 44,
+      color: '#fde68a', spec: 0.04
+    });
+
+    // Colorful 3D Slide
+    const sx = cx - pg.w * 0.26;
+    const sz = cz - pg.h * 0.14;
+    gl3d.drawMesh('box', { x: sx, y: base + 16, z: sz, sx: 22, sy: 30, sz: 22, color: '#ef4444' });
+    gl3d.drawMesh('box', { x: sx + 18, y: base + 14, z: sz + 18, rx: 0.52, ry: -0.78, sx: 14, sy: 4, sz: 38, color: '#facc15', spec: 0.45 });
+
+    // 3D Swing Set with gently swinging seats
+    const swX = cx + pg.w * 0.22;
+    const swZ = cz - pg.h * 0.2;
+    gl3d.drawMesh('cylinder', { x: swX - 24, y: base + 20, z: swZ, rz: 0.12, sx: 3.5, sy: 40, sz: 3.5, color: '#38bdf8' });
+    gl3d.drawMesh('cylinder', { x: swX + 24, y: base + 20, z: swZ, rz: -0.12, sx: 3.5, sy: 40, sz: 3.5, color: '#38bdf8' });
+    gl3d.drawMesh('cylinder', { x: swX, y: base + 38, z: swZ, rz: Math.PI / 2, sx: 3.5, sy: 52, sz: 3.5, color: '#38bdf8' });
+    const swingAng = Math.sin(timeSec * 2.4) * 0.28;
+    for (const dx of [-10, 10]) {
+      gl3d.drawMesh('box', {
+        x: swX + dx, y: base + 15, z: swZ + Math.sin(swingAng) * 8,
+        rx: swingAng,
+        sx: 10, sy: 2, sz: 7, color: '#f472b6'
+      });
+    }
+
+    // Rocking 3D Seesaw
+    const ssX = cx - pg.w * 0.18;
+    const ssZ = cz + pg.h * 0.24;
+    gl3d.drawMesh('cone', { x: ssX, y: base + 5, z: ssZ, sx: 10, sy: 10, sz: 10, color: '#f59e0b' });
+    gl3d.drawMesh('box', {
+      x: ssX, y: base + 10, z: ssZ,
+      rz: Math.sin(timeSec * 2.0) * 0.18,
+      sx: 46, sy: 3, sz: 8, color: '#22c55e'
+    });
+
+    // Rotating 3D Carousel Spinner
+    const spX = cx + 4;
+    const spZ = cz + 2;
+    gl3d.drawMesh('cylinder', {
+      x: spX, y: base + 4, z: spZ, ry: timeSec * 1.4,
+      sx: 32, sy: 3, sz: 32, color: '#a855f7', spec: 0.35
+    });
+    gl3d.drawMesh('cylinder', { x: spX, y: base + 12, z: spZ, sx: 4, sy: 16, sz: 4, color: '#e2e8f0' });
+  }
+
   function drawWalkTarget(gl3d, walkTarget, timeSec) {
     if (!walkTarget) return;
     const base = getGroundHeight(walkTarget.x, walkTarget.y);
@@ -1257,6 +1403,7 @@
     drawOverheadLanterns,
     drawTrainOverpass,
     drawSakuraPetals,
+    drawPlayground,
     drawWalkTarget
   };
 })(window);

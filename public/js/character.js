@@ -41,10 +41,21 @@
         : 0;
 
     const isSitting = Boolean(c.sittingOn);
+    const vehicle = !isSitting && c.vehicle && c.vehicle !== 'none' ? c.vehicle : null;
+    const isCar = vehicle === 'car' || vehicle === 'police_car';
+    const isBike = vehicle === 'bike' || vehicle === 'police_bike';
+    const isBicycle = vehicle === 'bicycle';
+
     const isMoving = Boolean(c.moving) && !isSitting;
-    const stride = isMoving ? Math.sin(timeSec * 14) : 0;
-    const bob = isMoving ? Math.abs(Math.cos(timeSec * 14)) * 2.2 : Math.sin(timeSec * 2.5 + (c.x || 0)) * 0.45;
-    const seatDrop = isSitting ? 4.5 : 0;
+    const stride = isMoving && !vehicle ? Math.sin(timeSec * 14) : 0;
+    const bob = vehicle
+      ? isMoving
+        ? Math.sin(timeSec * 16) * 0.45
+        : 0
+      : isMoving
+      ? Math.abs(Math.cos(timeSec * 14)) * 2.2
+      : Math.sin(timeSec * 2.5 + (c.x || 0)) * 0.45;
+    const seatDrop = isSitting ? 4.5 : vehicle ? (isCar ? -3.5 : -6.5) : 0;
 
     // Smooth yaw interpolation
     const targetYaw = opts.yawOverride !== undefined ? opts.yawOverride : dirToYaw(c.dir);
@@ -63,6 +74,29 @@
     const cx = opts.worldX !== undefined ? opts.worldX : c.x;
     const cz = opts.worldZ !== undefined ? opts.worldZ : c.y;
     const bodyBaseY = groundY + bob - seatDrop;
+
+    function vPart(mesh, lx, ly, lz, sx, sy, sz, color, extra = {}) {
+      const wx = cx + lx * cosY + lz * sinY;
+      const wz = cz - lx * sinY + lz * cosY;
+      const wy = groundY + ly;
+      gl3d.drawMesh(mesh, {
+        x: wx,
+        y: wy,
+        z: wz,
+        rx: extra.rx || 0,
+        ry: yaw + (extra.ry || 0),
+        rz: extra.rz || 0,
+        sx,
+        sy,
+        sz,
+        color,
+        emissive: extra.emissive,
+        emissiveIntensity: extra.emissiveIntensity,
+        spec: extra.spec !== undefined ? extra.spec : 0.25,
+        alpha: extra.alpha,
+        noDepthWrite: extra.noDepthWrite
+      });
+    }
 
     function part(mesh, lx, ly, lz, sx, sy, sz, color, extra = {}) {
       const wx = cx + lx * cosY + lz * sinY;
@@ -85,6 +119,66 @@
         alpha: extra.alpha,
         noDepthWrite: extra.noDepthWrite
       });
+    }
+
+    // Draw 3D Vehicle if riding/driving
+    if (isCar) {
+      const isPol = vehicle === 'police_car';
+      const bodyCol = isPol ? '#0f172a' : c.accentColor || '#38bdf8';
+      const topCol = isPol ? '#f8fafc' : bodyCol;
+      // 4 Wheels
+      for (const wx of [-13.5, 13.5]) {
+        for (const wz of [-14, 14]) {
+          vPart('cylinder', wx, 5.0, wz, 10, 4.5, 10, '#0f172a', { rz: Math.PI / 2, spec: 0.2 });
+          vPart('cylinder', wx + (wx > 0 ? 0.5 : -0.5), 5.0, wz, 5.2, 4.2, 5.2, '#cbd5e1', { rz: Math.PI / 2, spec: 0.6 });
+        }
+      }
+      // Chassis & Hood/Trunk
+      vPart('box', 0, 10.5, 0, 26, 9.5, 44, bodyCol, { spec: 0.45 });
+      if (isPol) {
+        // White Japanese Keisatsucho upper door & hood panel
+        vPart('box', 0, 14.5, 1.5, 26.4, 5.5, 28, '#f8fafc', { spec: 0.45 });
+      }
+      // Cabin & Windshields
+      vPart('box', 0, 19.5, -2.0, 22, 9.5, 22, topCol, { alpha: 0.42, spec: 0.6 });
+      vPart('box', 0, 24.0, -2.0, 21.5, 1.8, 21.5, topCol, { spec: 0.45 });
+      // Headlights & Taillights
+      vPart('box', -8.5, 11.0, 22.2, 5.5, 3.2, 1.0, '#fef08a', { emissive: '#fef08a', emissiveIntensity: 0.9 });
+      vPart('box', 8.5, 11.0, 22.2, 5.5, 3.2, 1.0, '#fef08a', { emissive: '#fef08a', emissiveIntensity: 0.9 });
+      vPart('box', -8.5, 11.0, -22.2, 5.5, 3.0, 1.0, '#ef4444', { emissive: '#ef4444', emissiveIntensity: 0.75 });
+      vPart('box', 8.5, 11.0, -22.2, 5.5, 3.0, 1.0, '#ef4444', { emissive: '#ef4444', emissiveIntensity: 0.75 });
+      if (isPol) {
+        // Flashing Police Lightbar
+        const flash = Math.sin(timeSec * 12) > 0;
+        vPart('box', -4.2, 26.2, -2.0, 6.5, 3.0, 4.5, '#ef4444', { emissive: '#ef4444', emissiveIntensity: flash ? 1.1 : 0.25 });
+        vPart('box', 4.2, 26.2, -2.0, 6.5, 3.0, 4.5, '#3b82f6', { emissive: '#3b82f6', emissiveIntensity: flash ? 0.25 : 1.1 });
+      }
+    } else if (isBike) {
+      const isPol = vehicle === 'police_bike';
+      const fairingCol = isPol ? '#f8fafc' : c.accentColor || '#f43f5e';
+      // 2 Motorcycle wheels
+      vPart('cylinder', 0, 5.5, 13.5, 11, 3.5, 11, '#0f172a', { rz: Math.PI / 2 });
+      vPart('cylinder', 0, 5.5, -13.5, 11, 3.5, 11, '#0f172a', { rz: Math.PI / 2 });
+      // Frame, engine & fairing
+      vPart('box', 0, 10.5, 0, 6.5, 7.5, 24, '#334155', { spec: 0.4 });
+      vPart('box', 0, 13.5, 6.5, 8.2, 6.5, 12, fairingCol, { spec: 0.5 });
+      vPart('box', 0, 16.5, 11.5, 14, 2.2, 2.5, '#cbd5e1');
+      vPart('sphere', 0, 14.5, 13.5, 4.5, 4.5, 3.5, '#fef08a', { emissive: '#fef08a', emissiveIntensity: 0.9 });
+      if (isPol) {
+        const flash = Math.sin(timeSec * 12) > 0;
+        vPart('cylinder', -3.5, 22, -13, 2, 12, 2, '#cbd5e1');
+        vPart('sphere', -3.5, 28, -13, 4.5, 4.5, 4.5, '#ef4444', { emissive: '#ef4444', emissiveIntensity: flash ? 1.1 : 0.3 });
+      }
+    } else if (isBicycle) {
+      const frameCol = c.accentColor || '#38bdf8';
+      // 2 Bicycle wheels
+      vPart('cylinder', 0, 5.2, 11.5, 10.5, 1.8, 10.5, '#0f172a', { rz: Math.PI / 2 });
+      vPart('cylinder', 0, 5.2, -11.5, 10.5, 1.8, 10.5, '#0f172a', { rz: Math.PI / 2 });
+      // Frame, handlebars & front basket
+      vPart('box', 0, 10.2, 0, 2.2, 2.4, 22, frameCol, { spec: 0.4 });
+      vPart('box', 0, 14.2, 9.5, 2.2, 9.0, 2.2, frameCol);
+      vPart('box', 0, 18.2, 9.5, 13, 1.8, 2.0, '#cbd5e1');
+      vPart('box', 0, 14.8, 13.0, 7.5, 5.0, 5.5, '#d97706');
     }
 
     // Selection or self ground ring
@@ -314,14 +408,18 @@
   function formatNpcBadge(c) {
     if (!c.isNpc) return c.name;
     const icons = {
-      police: '👮',
+      police: c.vehicle ? '🚓' : '👮',
       doctor: '🩺',
       vendor: '🍢',
+      market_vendor: c.sellItem || '🛒',
       parcel: '📦',
       ranger: '🌿',
       chef: '🍜',
       shrine: '⛩️',
-      arcade: '🎮'
+      arcade: '🎮',
+      driver: '🚕',
+      rider: '🏍️',
+      cyclist: '🚲'
     };
     const icon = icons[c.roleType] || '';
     const tag = c.role || 'NPC';

@@ -6,6 +6,7 @@
     ZONES,
     STREETS,
     BUILDINGS,
+    PLAYGROUNDS,
     INTERACTABLES,
     TREES,
     getZoneAt,
@@ -25,6 +26,7 @@
     drawOverheadLanterns,
     drawTrainOverpass,
     drawSakuraPetals,
+    drawPlayground,
     drawWalkTarget
   } = window.WorldRenderer;
 
@@ -57,6 +59,7 @@
   const zoneJpEl = document.getElementById('zoneJp');
   const zoneEnEl = document.getElementById('zoneEn');
   const onlineCountEl = document.getElementById('onlineCount');
+  const vehicleSelect = document.getElementById('vehicleSelect');
   const landmarkSelect = document.getElementById('landmarkSelect');
   const themeToggle = document.getElementById('themeToggle');
   const soundToggle = document.getElementById('soundToggle');
@@ -346,6 +349,17 @@
       case 'player_status': {
         const p = players.get(msg.id);
         if (p) p.status = msg.status;
+        break;
+      }
+
+      case 'player_vehicle': {
+        const p = players.get(msg.id);
+        if (p) {
+          p.vehicle = msg.vehicle || 'none';
+          if (msg.id === selfId && vehicleSelect) {
+            vehicleSelect.value = p.vehicle;
+          }
+        }
         break;
       }
 
@@ -769,6 +783,19 @@
     sendPacket({ type: 'emote', emote: 'wave' });
   });
 
+  if (vehicleSelect) {
+    vehicleSelect.addEventListener('change', () => {
+      const nextVehicle = vehicleSelect.value;
+      const me = players.get(selfId);
+      if (me) {
+        me.vehicle = nextVehicle;
+        if (nextVehicle !== 'none') me.sittingOn = null;
+      }
+      sendPacket({ type: 'vehicle', vehicle: nextVehicle });
+      vehicleSelect.blur();
+    });
+  }
+
   landmarkSelect.addEventListener('change', () => {
     const district = landmarkSelect.value;
     const dest = LANDMARK_COORDS[district];
@@ -915,7 +942,15 @@
     if (keys.has('d') || keys.has('arrowright')) vx += 1;
 
     const sprinting = keys.has('shift');
-    const speed = sprinting ? 265 : 185;
+    const vehicleSpeeds = {
+      none: sprinting ? 265 : 185,
+      bicycle: sprinting ? 295 : 245,
+      bike: sprinting ? 370 : 325,
+      police_bike: sprinting ? 395 : 350,
+      car: sprinting ? 430 : 385,
+      police_car: sprinting ? 460 : 415
+    };
+    const speed = vehicleSpeeds[me.vehicle || 'none'] || 185;
     let isMoving = false;
 
     if (vx !== 0 || vy !== 0) {
@@ -1037,6 +1072,11 @@
       drawToriiGate(gl3d);
     }
 
+    for (const pg of PLAYGROUNDS) {
+      if (!inView(pg.x + pg.w * 0.5, pg.y + pg.h * 0.5)) continue;
+      drawPlayground(gl3d, pg, timeSec);
+    }
+
     for (const spot of INTERACTABLES) {
       if (!inView(spot.x, spot.y)) continue;
       drawInteractable(
@@ -1083,12 +1123,14 @@
 
       const overlayItems = [];
       for (const [, npc] of npcs) {
+        if (!inView(npc.x, npc.y)) continue;
         const gY = getGroundHeight(npc.x, npc.y);
         const projFeet = gl3d.project(npc.x, gY, npc.y);
         const projHead = gl3d.project(npc.x, gY + 46, npc.y);
         overlayItems.push({ entity: npc, isSelf: false, projFeet, projHead });
       }
       for (const [id, p] of players) {
+        if (!inView(p.x, p.y)) continue;
         const gY = getGroundHeight(p.x, p.y);
         const seatOff = p.sittingOn ? 4.5 : 0;
         const projFeet = gl3d.project(p.x, gY - seatOff, p.y);
@@ -1147,6 +1189,12 @@
     minimapCtx.fillStyle = 'rgba(148, 163, 184, 0.52)';
     for (const b of BUILDINGS) {
       minimapCtx.fillRect(b.x * sx, b.y * sy, Math.max(1.5, b.w * sx), Math.max(1.5, b.h * sy));
+    }
+
+    // Playgrounds
+    minimapCtx.fillStyle = 'rgba(34, 197, 94, 0.65)';
+    for (const pg of PLAYGROUNDS) {
+      minimapCtx.fillRect(pg.x * sx, pg.y * sy, Math.max(2, pg.w * sx), Math.max(2, pg.h * sy));
     }
 
     // NPCs

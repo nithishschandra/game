@@ -265,4 +265,48 @@ test('Expanded map has 112 buildings, 20 streets with Main Streets, and zero ove
       );
     }
   }
+
+  // Verify vegetable stores, hotels, schools, whole Market Street, and playgrounds
+  const vegCount = WorldData.BUILDINGS.filter((b) => b.type === 'vegetable').length;
+  const hotelCount = WorldData.BUILDINGS.filter((b) => b.type === 'hotel').length;
+  const schoolCount = WorldData.BUILDINGS.filter((b) => b.type === 'school').length;
+  const marketCount = WorldData.BUILDINGS.filter((b) => b.type === 'market').length;
+  assert.ok(vegCount >= 10, `Expected >= 10 vegetable stores, got ${vegCount}`);
+  assert.ok(hotelCount >= 10, `Expected >= 10 hotels, got ${hotelCount}`);
+  assert.ok(schoolCount >= 4, `Expected >= 4 schools, got ${schoolCount}`);
+  assert.equal(marketCount, 12, 'Expected 12 distinct markets along Market Street');
+  assert.ok(WorldData.PLAYGROUNDS.length >= 4, 'Expected >= 4 playgrounds');
+
+  // Verify Police vehicles & 12 Market Street vendors exist in NPCS
+  const npcIds = new Set(WorldData.NPCS.map((n) => n.id));
+  assert.ok(npcIds.has('svc_police_car'));
+  assert.ok(npcIds.has('svc_police_bike'));
+  for (let m = 1; m <= 12; m++) {
+    assert.ok(npcIds.has(`mkt_vendor_${m}`), `Missing mkt_vendor_${m}`);
+  }
+});
+
+test('Users and Police can switch between cars, bikes, bicycles, and police vehicles', async () => {
+  const game = createGameServer();
+  await new Promise((resolve) => game.httpServer.listen(0, '127.0.0.1', resolve));
+  const { port } = game.httpServer.address();
+
+  const alice = await connectClient(port);
+  const bob = await connectClient(port);
+  try {
+    alice.send({ type: 'join', name: 'Driver', outfit: 'police', accessory: 'police_cap' });
+    const wAlice = await alice.waitFor((m) => m.type === 'welcome');
+    bob.send({ type: 'join', name: 'Observer', outfit: 'hoodie' });
+    await bob.waitFor((m) => m.type === 'welcome');
+
+    for (const v of ['bicycle', 'bike', 'car', 'police_car', 'police_bike', 'none']) {
+      alice.send({ type: 'vehicle', vehicle: v });
+      const upd = await bob.waitFor((m) => m.type === 'player_vehicle' && m.id === wAlice.selfId);
+      assert.equal(upd.vehicle, v);
+    }
+  } finally {
+    alice.close();
+    bob.close();
+    await game.close();
+  }
 });
