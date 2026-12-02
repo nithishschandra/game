@@ -138,7 +138,12 @@
       techwear: '#0f172a',
       cafe: '#78350f',
       shrine: '#dc2626',
-      chef: '#f8fafc'
+      chef: '#f8fafc',
+      police: '#172554',
+      doctor: '#f8fafc',
+      vendor: '#b45309',
+      parcel: '#1e293b',
+      ranger: '#065f46'
     }[c.outfit] || c.accentColor || '#f472b6';
 
     if (c.outfit === 'shrine') {
@@ -173,17 +178,50 @@
         part('box', 0, 15.5, 5.4, 12.5, 11.5, 1.5, '#f8fafc');
       } else if (c.outfit === 'chef') {
         part('box', 0, 15.5, 5.4, 12.5, 10, 1.5, c.accentColor || '#fb7185');
+      } else if (c.outfit === 'police') {
+        // Utility belt, chest badge & shoulder radio
+        part('box', 0, 11.5, 0, 16.8, 2.5, 11.2, '#0f172a');
+        part('box', -4.2, 20.5, 5.5, 3.2, 3.2, 1.0, '#fbbf24', { emissive: '#f59e0b', emissiveIntensity: 0.35, spec: 0.7 });
+        part('box', 6.5, 23.5, 2.5, 2.6, 4.0, 2.6, '#38bdf8', { emissive: '#38bdf8', emissiveIntensity: 0.4 });
+      } else if (c.outfit === 'doctor') {
+        // Teal scrubs V-neck + red cross badge + stethoscope around neck
+        part('box', 0, 21.5, 4.8, 6, 6.5, 2.0, '#0d9488');
+        part('box', -4.2, 19.5, 5.5, 3.2, 1.2, 0.8, '#ef4444');
+        part('box', -4.2, 19.5, 5.5, 1.2, 3.2, 0.8, '#ef4444');
+        part('cylinder', 0, 24.8, 1.2, 11.5, 1.8, 10.8, '#334155', { spec: 0.4 });
+      } else if (c.outfit === 'vendor') {
+        // Happi coat trim & waist apron
+        part('box', 0, 15.0, 5.4, 13.0, 10.5, 1.5, '#fef3c7');
+        part('box', 0, 22.5, 5.3, 4.5, 5.5, 1.5, c.accentColor || '#f59e0b');
+      } else if (c.outfit === 'parcel') {
+        // Courier high-vis amber vest stripe & belt
+        part('box', 0, 18.0, 5.4, 16.4, 3.2, 1.4, '#eab308', { emissive: '#ca8a04', emissiveIntensity: 0.25 });
+        part('box', 0, 18.0, -5.4, 16.4, 3.2, 1.4, '#eab308');
+      } else if (c.outfit === 'ranger') {
+        // Park Inspector sash & gold emblem
+        part('box', 0, 18.2, 5.4, 16.2, 2.6, 1.4, '#34d399', { emissive: '#10b981', emissiveIntensity: 0.25 });
+        part('box', 4.0, 21.0, 5.5, 3.0, 3.0, 1.0, '#fde047');
       }
     }
 
     // Swinging 3D Arms
-    const armSwing = isSitting ? -0.35 : -stride * 0.55;
+    const holdingBox = Boolean(c.carryingParcel || c.outfit === 'parcel');
+    const armSwing = isSitting ? -0.35 : holdingBox ? -0.55 : -stride * 0.55;
     const armCol = c.outfit === 'shrine' ? '#f8fafc' : outfitPrimary;
     part('box', -10.2, 17.5, Math.sin(armSwing) * 2.5, 4.2, 12, 4.5, armCol, { rx: armSwing, rz: 0.08 });
-    part('box', 10.2, 17.5, -Math.sin(armSwing) * 2.5, 4.2, 12, 4.5, armCol, { rx: -armSwing, rz: -0.08 });
+    part('box', 10.2, 17.5, (holdingBox ? Math.sin(armSwing) : -Math.sin(armSwing)) * 2.5, 4.2, 12, 4.5, armCol, {
+      rx: holdingBox ? armSwing : -armSwing,
+      rz: -0.08
+    });
     // Hands
     part('sphere', -10.5, 11.2, Math.sin(armSwing) * 4.5, 4, 4, 4, '#fde2c8');
-    part('sphere', 10.5, 11.2, -Math.sin(armSwing) * 4.5, 4, 4, 4, '#fde2c8');
+    part('sphere', 10.5, 11.2, (holdingBox ? Math.sin(armSwing) : -Math.sin(armSwing)) * 4.5, 4, 4, 4, '#fde2c8');
+
+    // Held 3D parcel box for Parcel Service
+    if (holdingBox) {
+      part('box', 0, 15.5, 9.8, 12, 9.5, 10, '#d97706', { spec: 0.1 });
+      part('box', 0, 15.5, 9.8, 12.3, 1.8, 10.3, '#fef3c7');
+    }
 
     // Held vending drink in right hand
     if (c.itemBadge) {
@@ -261,7 +299,33 @@
       part('box', -2.6, 43.2, -1, 5.2, 3.2, 2.4, '#ef4444', { rz: 0.25 });
       part('box', 2.6, 43.2, -1, 5.2, 3.2, 2.4, '#ef4444', { rz: -0.25 });
       part('sphere', 0, 43.2, -0.5, 3.2, 3.2, 3.2, '#dc2626');
+    } else if (c.accessory === 'police_cap') {
+      // Japanese Koban peaked police cap + gold emblem
+      part('cylinder', 0, 41.2, 0, 21.5, 5.2, 21.5, '#172554', { spec: 0.35 });
+      part('box', 0, 38.8, 9.2, 15.5, 1.6, 6.2, '#0f172a', { spec: 0.6 });
+      part('sphere', 0, 42.2, 10.5, 3.4, 3.4, 1.5, '#fbbf24', { emissive: '#f59e0b', emissiveIntensity: 0.4 });
+    } else if (c.accessory === 'parcel_cap') {
+      // Courier delivery cap
+      part('sphere', 0, 39.2, -0.5, 20.6, 10, 20.6, '#1e293b', { spec: 0.25 });
+      part('box', 0, 38.6, 9.2, 14.5, 1.6, 6.5, '#eab308', { spec: 0.3 });
     }
+  }
+
+  function formatNpcBadge(c) {
+    if (!c.isNpc) return c.name;
+    const icons = {
+      police: '👮',
+      doctor: '🩺',
+      vendor: '🍢',
+      parcel: '📦',
+      ranger: '🌿',
+      chef: '🍜',
+      shrine: '⛩️',
+      arcade: '🎮'
+    };
+    const icon = icons[c.roleType] || '';
+    const tag = c.role || 'NPC';
+    return `${icon ? icon + ' ' : ''}${c.name} [${tag}]`;
   }
 
   function drawCharacterOverlay(ctx, projFeet, projHead, c, isSelf, bubbles, activeEmote, nowMs) {
@@ -272,15 +336,22 @@
     const footY = projFeet ? projFeet.y : projHead.y + 44;
 
     // Nameplate below feet
-    const displayName = c.isNpc ? `${c.name} [NPC]` : c.name;
+    const displayName = formatNpcBadge(c);
     ctx.save();
     ctx.font = '600 11px "Segoe UI", sans-serif';
     const nameW = ctx.measureText(displayName).width + 14;
     const ny = footY + 14;
+    const npcPillColors = {
+      police: 'rgba(14, 116, 144, 0.92)',
+      doctor: 'rgba(5, 150, 105, 0.92)',
+      vendor: 'rgba(217, 119, 6, 0.92)',
+      parcel: 'rgba(202, 138, 4, 0.92)',
+      ranger: 'rgba(16, 185, 129, 0.9)'
+    };
     ctx.fillStyle = isSelf
       ? 'rgba(244, 114, 182, 0.92)'
       : c.isNpc
-      ? 'rgba(245, 158, 11, 0.88)'
+      ? npcPillColors[c.roleType] || 'rgba(245, 158, 11, 0.88)'
       : 'rgba(15, 23, 42, 0.82)';
     drawRoundedRect(ctx, footX - nameW / 2, ny - 9, nameW, 18, 9);
     ctx.fill();

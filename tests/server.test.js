@@ -188,3 +188,51 @@ test('WorldData collision resolution keeps characters out of buildings', () => {
   const resolved = WorldData.resolveCollisions(300, 260);
   assert.ok(resolved.y >= 270 + WorldData.PLAYER_RADIUS - 0.01);
 });
+
+test('Service users patrol and real-time city rules enforce civic score', async () => {
+  const game = createGameServer();
+  await new Promise((resolve) => game.httpServer.listen(0, '127.0.0.1', resolve));
+  const { port } = game.httpServer.address();
+
+  const alice = await connectClient(port);
+  try {
+    alice.send({ type: 'join', name: 'RuleTester', outfit: 'police', accessory: 'police_cap' });
+    const welcome = await alice.waitFor((m) => m.type === 'welcome');
+    assert.equal(welcome.civicScore, 100);
+    assert.ok(Array.isArray(welcome.rules) && welcome.rules.length >= 5);
+
+    const npcIds = new Set(welcome.npcs.map((n) => n.id));
+    for (const reqId of ['svc_police', 'svc_doctor', 'svc_vendor', 'svc_parcel', 'svc_ranger']) {
+      assert.ok(npcIds.has(reqId), `Missing service user ${reqId}`);
+    }
+
+    // Walk onto open avenue asphalt outside crosswalks (step within 140-unit anti-cheat clamp)
+    alice.send({ type: 'teleport', district: 'station' });
+    await alice.waitFor((m) => m.type === 'player_moved' && m.x === 520);
+    alice.send({ type: 'move', x: 420, y: 610, dir: 'down', moving: true, sprinting: false });
+    alice.send({ type: 'move', x: 360, y: 710, dir: 'down', moving: true, sprinting: false });
+    const jaywalkEvt = await alice.waitFor((m) => m.type === 'rule_event' && m.ruleId === 'JAYWALKING');
+    assert.equal(jaywalkEvt.severity, 'violation');
+    assert.equal(jaywalkEvt.civicScore, 95);
+
+    // Sprinting in Sakura Shrine quiet zone triggers NO_RUNNING rule_event
+    alice.send({ type: 'teleport', district: 'shrine' });
+    await alice.waitFor((m) => m.type === 'player_moved' && m.x === 330);
+    alice.send({ type: 'move', x: 350, y: 1185, dir: 'right', moving: true, sprinting: true });
+    const sprintEvt = await alice.waitFor((m) => m.type === 'rule_event' && m.ruleId === 'NO_RUNNING');
+    assert.equal(sprintEvt.civicScore, 92);
+
+    // Interacting with nearby Park Inspector Mei-san (or walking to Dr. Yuki) restores civic points
+    const dr = welcome.npcs.find((n) => n.id === 'svc_doctor');
+    const p = game.players.get(welcome.selfId);
+    p.x = dr.x;
+    p.y = dr.y;
+    alice.send({ type: 'interact', targetId: 'svc_doctor' });
+    const checkupEvt = await alice.waitFor((m) => m.type === 'rule_event' && m.ruleId === 'DOCTOR_CHECKUP');
+    assert.equal(checkupEvt.severity, 'reward');
+    assert.equal(checkupEvt.civicScore, 95);
+  } finally {
+    alice.close();
+    await game.close();
+  }
+});

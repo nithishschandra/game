@@ -21,6 +21,11 @@
       </div>
 
       <div class="hud-actions">
+        <div id="civicPill" class="hud-pill civic-pill" title="Real-time traffic &amp; civic score">
+          <span id="signalBadge" class="signal-badge green">🚦 NS: WALK</span>
+          <span id="civicScoreBadge" class="civic-score">⚖️ 100 pts</span>
+        </div>
+
         <select id="landmarkSelect" class="hud-select" title="Fast travel to district">
           <option value="">🗺️ Jump to District...</option>
           <option value="station">🚉 Station Crossing</option>
@@ -29,11 +34,22 @@
           <option value="arcade">🎮 Konbini &amp; Arcade Plaza</option>
         </select>
 
+        <button id="rulesToggle" class="hud-btn" title="City Rules &amp; Service Users">⚖️ Rules</button>
         <button id="themeToggle" class="hud-btn" title="Switch atmosphere">🌙 Night</button>
         <button id="soundToggle" class="hud-btn" title="Toggle UI sound">🔇 Sound</button>
         <button id="citizensToggle" class="hud-btn">👥 Citizens (<span id="onlineCount">1</span>)</button>
       </div>
     </header>
+
+    <div id="ruleToast" class="glass-panel hidden"></div>
+
+    <aside id="rulesDrawer" class="glass-panel hidden">
+      <div class="panel-header">
+        <span>City Rules &amp; Services (条例)</span>
+        <button id="closeRules" class="icon-btn" aria-label="Close">✕</button>
+      </div>
+      <div id="rulesContent" class="rules-content"></div>
+    </aside>
 
     <aside id="citizensDrawer" class="glass-panel hidden">
       <div class="panel-header">
@@ -135,6 +151,11 @@
                   <option value="techwear">Shibuya Techwear</option>
                   <option value="cafe">Kissaten Apron</option>
                   <option value="shrine">Shrine Hakama</option>
+                  <option value="police">Police Officer</option>
+                  <option value="doctor">Medical Doctor</option>
+                  <option value="vendor">Street Vendor</option>
+                  <option value="parcel">Parcel Courier</option>
+                  <option value="ranger">Park Inspector</option>
                 </select>
               </label>
 
@@ -159,6 +180,8 @@
                   <option value="kitsune">Kitsune Mask</option>
                   <option value="glasses">Glasses</option>
                   <option value="ribbon">Ribbon</option>
+                  <option value="police_cap">Police Cap</option>
+                  <option value="parcel_cap">Courier Cap</option>
                   <option value="none">None</option>
                 </select>
               </label>

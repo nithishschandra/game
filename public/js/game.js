@@ -2,11 +2,13 @@
   const {
     WORLD_WIDTH,
     WORLD_HEIGHT,
+    CITY_RULES,
     ZONES,
     BUILDINGS,
     INTERACTABLES,
     TREES,
     getZoneAt,
+    getTrafficState,
     resolveCollisions
   } = window.WorldData;
 
@@ -61,6 +63,13 @@
   const citizensDrawer = document.getElementById('citizensDrawer');
   const closeCitizens = document.getElementById('closeCitizens');
   const citizensList = document.getElementById('citizensList');
+  const rulesToggle = document.getElementById('rulesToggle');
+  const rulesDrawer = document.getElementById('rulesDrawer');
+  const closeRules = document.getElementById('closeRules');
+  const rulesContent = document.getElementById('rulesContent');
+  const ruleToast = document.getElementById('ruleToast');
+  const signalBadge = document.getElementById('signalBadge');
+  const civicScoreBadge = document.getElementById('civicScoreBadge');
 
   const playerCard = document.getElementById('playerCard');
   const cardPlayerName = document.getElementById('cardPlayerName');
@@ -100,6 +109,9 @@
   let lastNetMoveSent = 0;
   let typingTimeout = null;
   let isTyping = false;
+  let civicScore = 100;
+  let cityRules = CITY_RULES || [];
+  let ruleToastTimer = null;
 
   const camera = { x: 580, y: 540, zoom: 1.0 };
 
@@ -234,7 +246,17 @@
           });
         }
         for (const n of msg.npcs || []) {
-          npcs.set(n.id, n);
+          npcs.set(n.id, {
+            ...n,
+            targetX: n.x,
+            targetY: n.y
+          });
+        }
+        if (typeof msg.civicScore === 'number') {
+          civicScore = msg.civicScore;
+        }
+        if (Array.isArray(msg.rules)) {
+          cityRules = msg.rules;
         }
         for (const [seatId, pid] of Object.entries(msg.occupiedSeats || {})) {
           occupiedSeats.set(seatId, pid);
@@ -260,8 +282,9 @@
             else if (entry.type === 'chat') recordChatMessage(entry, false);
           }
         }
-        appendSystemMessage('Welcome to YoruMachi! Walk with WASD or click, and press Enter to chat.');
+        appendSystemMessage('Welcome to YoruMachi! Walk with WASD or click, obey crosswalk signals, and press [E] near service users.');
         refreshCitizensUI();
+        refreshRulesUI();
         break;
       }
 
@@ -340,6 +363,37 @@
         appendSystemMessage(msg.text, msg.timestamp);
         if (msg.text.includes('Omikuji')) window.GameAudio.playShrineBell();
         else if (msg.text.includes('vending machine')) window.GameAudio.playVending();
+        break;
+      }
+
+      case 'npcs_sync': {
+        for (const nUpdate of msg.npcs || []) {
+          const npc = npcs.get(nUpdate.id);
+          if (!npc) continue;
+          npc.targetX = nUpdate.x;
+          npc.targetY = nUpdate.y;
+          npc.dir = nUpdate.dir;
+          npc.moving = Boolean(nUpdate.moving);
+        }
+        break;
+      }
+
+      case 'rule_event': {
+        if (typeof msg.civicScore === 'number') {
+          civicScore = msg.civicScore;
+        }
+        const deltaText =
+          msg.delta > 0 ? `+${msg.delta} pts` : msg.delta < 0 ? `${msg.delta} pts` : '';
+        const prefix = msg.severity === 'violation' ? '🚨 REGULATION' : '✅ CIVIC BONUS';
+        const fullText = `${prefix}: ${msg.message}${deltaText ? ` (${deltaText})` : ''}`;
+        showRuleToast(fullText, msg.severity === 'violation' ? 'violation' : 'reward');
+        appendSystemMessage(`${fullText} — ${msg.officerName || 'City Patrol'}`, msg.timestamp);
+        if (msg.severity === 'violation') {
+          window.GameAudio.playVending();
+        } else {
+          window.GameAudio.playChatPop(true);
+        }
+        refreshRulesUI();
         break;
       }
     }
@@ -500,6 +554,65 @@
     renderChatMessages();
   }
 
+  function showRuleToast(text, kind) {
+    ruleToast.textContent = text;
+    ruleToast.className = `glass-panel ${kind}`;
+    clearTimeout(ruleToastTimer);
+    ruleToastTimer = setTimeout(() => {
+      ruleToast.classList.add('hidden');
+    }, 3800);
+  }
+
+  function refreshRulesUI() {
+    if (!rulesContent) return;
+    rulesContent.innerHTML = '';
+
+    const statusCard = document.createElement('div');
+    statusCard.className = 'rule-card';
+    const tier = civicScore >= 90 ? 'Model Citizen' : civicScore >= 70 ? 'Good Standing' : 'Under Caution';
+    statusCard.innerHTML = `<div class="rule-card-head"><span>Civic Standing</span><span>${civicScore}/100 (${tier})</span></div><div class="rule-desc">Follow traffic signals, use crosswalks, and walk calmly in Quiet Zones.</div>`;
+    rulesContent.appendChild(statusCard);
+
+    for (const r of cityRules) {
+      const card = document.createElement('div');
+      card.className = 'rule-card';
+      card.innerHTML = `<div class="rule-card-head"><span>${r.code}: ${r.title} (${r.jp})</span><span class="rule-penalty">${r.penalty} pts</span></div><div class="rule-desc">${r.description}</div>`;
+      rulesContent.appendChild(card);
+    }
+
+    const svcHeader = document.createElement('div');
+    svcHeader.className = 'service-section-title';
+    svcHeader.textContent = 'City Service Users On Duty';
+    rulesContent.appendChild(svcHeader);
+
+    for (const [, npc] of npcs) {
+      if (!npc.id.startsWith('svc_')) continue;
+      const row = document.createElement('div');
+      row.className = 'service-item';
+      const label = document.createElement('span');
+      label.textContent = `${npc.name} • ${npc.role}`;
+      const btn = document.createElement('button');
+      btn.className = 'service-go-btn';
+      btn.textContent = 'Walk To';
+      btn.addEventListener('click', () => {
+        walkTarget = resolveCollisions(npc.x + 28, npc.y + 24);
+        rulesDrawer.classList.add('hidden');
+      });
+      row.appendChild(label);
+      row.appendChild(btn);
+      rulesContent.appendChild(row);
+    }
+  }
+
+  function updateCivicHud() {
+    if (!signalBadge || !civicScoreBadge) return;
+    const traffic = getTrafficState(Date.now());
+    const nsLabel = traffic.ns === 'green' ? 'WALK' : traffic.ns === 'yellow' ? 'WAIT' : 'STOP';
+    signalBadge.textContent = `🚦 NS: ${nsLabel} (${traffic.phaseRemaining}s)`;
+    signalBadge.className = `signal-badge ${traffic.ns}`;
+    civicScoreBadge.textContent = `⚖️ ${civicScore} pts`;
+  }
+
   function getNearestInteractable(me) {
     if (!me) return null;
     let best = null;
@@ -509,6 +622,18 @@
       if (d < bestDist) {
         bestDist = d;
         best = spot;
+      }
+    }
+    for (const [, npc] of npcs) {
+      const d = Math.hypot(me.x - npc.x, me.y - npc.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = {
+          id: npc.id,
+          x: npc.x,
+          y: npc.y,
+          label: `${npc.role}: ${npc.name}`
+        };
       }
     }
     return best;
@@ -605,11 +730,22 @@
   });
 
   citizensToggle.addEventListener('click', () => {
+    rulesDrawer.classList.add('hidden');
     citizensDrawer.classList.toggle('hidden');
   });
 
   closeCitizens.addEventListener('click', () => {
     citizensDrawer.classList.add('hidden');
+  });
+
+  rulesToggle.addEventListener('click', () => {
+    citizensDrawer.classList.add('hidden');
+    refreshRulesUI();
+    rulesDrawer.classList.toggle('hidden');
+  });
+
+  closeRules.addEventListener('click', () => {
+    rulesDrawer.classList.add('hidden');
   });
 
   closeCard.addEventListener('click', () => {
@@ -661,6 +797,7 @@
     if (e.key === 'Escape') {
       if (typingInInput) activeEl.blur();
       citizensDrawer.classList.add('hidden');
+      rulesDrawer.classList.add('hidden');
       playerCard.classList.add('hidden');
       return;
     }
@@ -719,8 +856,28 @@
       }
     }
 
-    // Check if clicked near an interactable in 3D while close enough
+    // Check if clicked an NPC or City Service User in 3D
     const me = players.get(selfId);
+    for (const [, npc] of npcs) {
+      const gY = getGroundHeight(npc.x, npc.y);
+      const pFeet = gl3d.project(npc.x, gY, npc.y);
+      const pHead = gl3d.project(npc.x, gY + 44, npc.y);
+      if (!pHead.visible) continue;
+      const cx = (pFeet.x + pHead.x) * 0.5;
+      const cy = (pFeet.y + pHead.y) * 0.5;
+      const hitW = Math.max(24, Math.abs(pFeet.y - pHead.y) * 0.55);
+      const hitH = Math.max(36, Math.abs(pFeet.y - pHead.y) * 0.68);
+      if (Math.abs(clickX - cx) < hitW && Math.abs(clickY - cy) < hitH) {
+        if (me && Math.hypot(me.x - npc.x, me.y - npc.y) <= 105) {
+          sendPacket({ type: 'interact', targetId: npc.id });
+        } else {
+          walkTarget = resolveCollisions(npc.x + 28, npc.y + 24);
+        }
+        return;
+      }
+    }
+
+    // Check if clicked near an interactable in 3D while close enough
     for (const spot of INTERACTABLES) {
       const gY = getGroundHeight(spot.x, spot.y);
       const pSpot = gl3d.project(spot.x, gY + 18, spot.y);
@@ -793,11 +950,11 @@
 
       if (nowMs - lastNetMoveSent > 48) {
         lastNetMoveSent = nowMs;
-        sendPacket({ type: 'move', x: me.x, y: me.y, dir: me.dir, moving: true });
+        sendPacket({ type: 'move', x: me.x, y: me.y, dir: me.dir, moving: true, sprinting });
       }
     } else if (me.moving) {
       me.moving = false;
-      sendPacket({ type: 'move', x: me.x, y: me.y, dir: me.dir, moving: false });
+      sendPacket({ type: 'move', x: me.x, y: me.y, dir: me.dir, moving: false, sprinting: false });
     }
 
     // Interpolate remote players
@@ -811,14 +968,23 @@
       }
     }
 
+    // Interpolate autonomous service users
+    for (const [, npc] of npcs) {
+      if (typeof npc.targetX !== 'number') continue;
+      const lerp = Math.min(1, dt * 10);
+      npc.x += (npc.targetX - npc.x) * lerp;
+      npc.y += (npc.targetY - npc.y) * lerp;
+    }
+
     // Smooth 3D camera target follow
     camera.x += (me.x - camera.x) * Math.min(1, dt * 8);
     camera.y += (me.y - camera.y) * Math.min(1, dt * 8);
 
-    // Update HUD zone badge
+    // Update HUD zone badge & traffic/civic pill
     const zone = getZoneAt(me.x, me.y);
     zoneJpEl.textContent = zone.jp;
     zoneEnEl.textContent = zone.name;
+    updateCivicHud();
   }
 
   function render(dt, nowMs) {

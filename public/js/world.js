@@ -243,14 +243,25 @@
     drawCrosswalk3D(gl3d, 725, 672, 48, 116, 'vertical');
     drawCrosswalk3D(gl3d, 1046, 672, 98, 116, 'horizontal');
 
-    // 3D Traffic signal poles at scramble crossing
-    const cycle = timeSec % 14;
-    const nsGreen = cycle < 6;
-    const ewGreen = cycle >= 7 && cycle < 13;
-    drawTrafficSignal3D(gl3d, 520, 650, nsGreen ? '#22c55e' : '#ef4444', theme.glowAlpha);
-    drawTrafficSignal3D(gl3d, 730, 650, ewGreen ? '#22c55e' : '#ef4444', theme.glowAlpha);
-    drawTrafficSignal3D(gl3d, 520, 800, ewGreen ? '#22c55e' : '#ef4444', theme.glowAlpha);
-    drawTrafficSignal3D(gl3d, 730, 800, nsGreen ? '#22c55e' : '#ef4444', theme.glowAlpha);
+    // 3D Traffic signal poles & crosswalk stop-line indicators synced in real time
+    const traffic = root.WorldData.getTrafficState(Date.now());
+    const sigColor = (s) => (s === 'green' ? '#22c55e' : s === 'yellow' ? '#facc15' : '#ef4444');
+    const nsCol = sigColor(traffic.ns);
+    const ewCol = sigColor(traffic.ew);
+
+    drawTrafficSignal3D(gl3d, 520, 650, nsCol, theme.glowAlpha);
+    drawTrafficSignal3D(gl3d, 730, 650, ewCol, theme.glowAlpha);
+    drawTrafficSignal3D(gl3d, 520, 800, ewCol, theme.glowAlpha);
+    drawTrafficSignal3D(gl3d, 730, 800, nsCol, theme.glowAlpha);
+
+    // Glowing curb crosswalk status strips (green = walk, yellow = hurry, red = stop)
+    const stripGlow = 0.45 + 0.55 * theme.glowAlpha;
+    gl3d.drawMesh('box', { x: 625, y: 0.45, z: 668, sx: 158, sy: 0.6, sz: 4, color: nsCol, emissive: nsCol, emissiveIntensity: stripGlow });
+    gl3d.drawMesh('box', { x: 625, y: 0.45, z: 792, sx: 158, sy: 0.6, sz: 4, color: nsCol, emissive: nsCol, emissiveIntensity: stripGlow });
+    gl3d.drawMesh('box', { x: 1095, y: 0.45, z: 668, sx: 96, sy: 0.6, sz: 4, color: nsCol, emissive: nsCol, emissiveIntensity: stripGlow });
+    gl3d.drawMesh('box', { x: 1095, y: 0.45, z: 792, sx: 96, sy: 0.6, sz: 4, color: nsCol, emissive: nsCol, emissiveIntensity: stripGlow });
+    gl3d.drawMesh('box', { x: 536, y: 0.45, z: 730, sx: 4, sy: 0.6, sz: 112, color: ewCol, emissive: ewCol, emissiveIntensity: stripGlow });
+    gl3d.drawMesh('box', { x: 722, y: 0.45, z: 730, sx: 4, sy: 0.6, sz: 112, color: ewCol, emissive: ewCol, emissiveIntensity: stripGlow });
 
     // 3D Streetlamps along main avenues
     const lamps = [

@@ -21,9 +21,32 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon'
 };
 
-const VALID_OUTFITS = new Set(['hoodie', 'seifuku', 'yukata', 'techwear', 'cafe', 'shrine', 'chef']);
+const VALID_OUTFITS = new Set([
+  'hoodie',
+  'seifuku',
+  'yukata',
+  'techwear',
+  'cafe',
+  'shrine',
+  'chef',
+  'police',
+  'doctor',
+  'vendor',
+  'parcel',
+  'ranger'
+]);
 const VALID_HAIR = new Set(['short', 'bob', 'long', 'spiky', 'ponytail']);
-const VALID_ACCESSORIES = new Set(['none', 'headphones', 'glasses', 'catears', 'kitsune', 'headband', 'ribbon']);
+const VALID_ACCESSORIES = new Set([
+  'none',
+  'headphones',
+  'glasses',
+  'catears',
+  'kitsune',
+  'headband',
+  'ribbon',
+  'police_cap',
+  'parcel_cap'
+]);
 const VALID_DIRS = new Set(['up', 'down', 'left', 'right']);
 const VALID_EMOTES = new Set(['wave', 'heart', 'laugh', 'ramen', 'tea', 'sakura', 'music', 'sparkle']);
 
@@ -60,13 +83,36 @@ function createGameServer(options = {}) {
   const chatHistory = []; // last 40 global/system events for newly joined players
   const startTime = Date.now();
 
-  // Initialize NPC state
+  // Initialize NPC & autonomous service user state
   const npcs = WorldData.NPCS.map((n, idx) => ({
     ...n,
     isNpc: true,
+    moving: false,
+    patrolIndex: 0,
+    waitUntil: 0,
     lineIndex: idx % n.lines.length,
     lastSpokeAt: 0
   }));
+
+  function publicNpc(n) {
+    return {
+      id: n.id,
+      name: n.name,
+      role: n.role,
+      roleType: n.roleType || 'npc',
+      x: Math.round(n.x * 10) / 10,
+      y: Math.round(n.y * 10) / 10,
+      dir: n.dir,
+      moving: Boolean(n.moving),
+      outfit: n.outfit,
+      hairStyle: n.hairStyle,
+      hairColor: n.hairColor,
+      accentColor: n.accentColor,
+      accessory: n.accessory,
+      carryingParcel: Boolean(n.carryingParcel),
+      isNpc: true
+    };
+  }
 
   function pushHistory(entry) {
     chatHistory.push(entry);
@@ -90,7 +136,8 @@ function createGameServer(options = {}) {
       sittingOn: p.sittingOn,
       typing: Boolean(p.typing),
       itemBadge: p.itemBadge || null,
-      status: p.status || ''
+      status: p.status || '',
+      civicScore: p.civicScore
     };
   }
 
@@ -150,6 +197,10 @@ function createGameServer(options = {}) {
       typing: false,
       itemBadge: null,
       status: sanitizeText(msg.status, 36),
+      civicScore: 100,
+      sprinting: false,
+      lastMovedAt: Date.now(),
+      lastRuleTimes: {},
       lastMoveAt: 0,
       lastChatAt: 0
     };
@@ -162,21 +213,10 @@ function createGameServer(options = {}) {
       selfId: id,
       serverTime: Date.now(),
       worldTimeOffset: Date.now() - startTime,
+      civicScore: player.civicScore,
+      rules: WorldData.CITY_RULES,
       players: Array.from(players.values()).map(publicPlayer),
-      npcs: npcs.map((n) => ({
-        id: n.id,
-        name: n.name,
-        role: n.role,
-        x: n.x,
-        y: n.y,
-        dir: n.dir,
-        outfit: n.outfit,
-        hairStyle: n.hairStyle,
-        hairColor: n.hairColor,
-        accentColor: n.accentColor,
-        accessory: n.accessory,
-        isNpc: true
-      })),
+      npcs: npcs.map(publicNpc),
       occupiedSeats: Object.fromEntries(occupiedSeats),
       history: chatHistory.slice(-20)
     });
@@ -191,6 +231,61 @@ function createGameServer(options = {}) {
 
     broadcast({ type: 'player_joined', player: publicPlayer(player) }, id);
     broadcast(joinNotice, id);
+  }
+
+  function getEnforcerForRule(ruleId, x, y) {
+    if (ruleId === 'NO_RUNNING' && x < 1040 && y > 795) {
+      return npcs.find((n) => n.id === 'svc_ranger') || npcs.find((n) => n.id === 'svc_police');
+    }
+    return npcs.find((n) => n.id === 'svc_police') || npcs[0];
+  }
+
+  function applyRuleEvent(player, ruleId, severity, delta, message) {
+    const now = Date.now();
+    const cooldownMs = severity === 'violation' ? 5000 : 8000;
+    if (player.lastRuleTimes[ruleId] && now - player.lastRuleTimes[ruleId] < cooldownMs) {
+      return false;
+    }
+    player.lastRuleTimes[ruleId] = now;
+    player.civicScore = Math.max(0, Math.min(100, (player.civicScore ?? 100) + delta));
+
+    const ruleDef = WorldData.CITY_RULES.find((r) => r.id === ruleId);
+    const enforcer = getEnforcerForRule(ruleId, player.x, player.y);
+
+    sendTo(player.ws, {
+      type: 'rule_event',
+      ruleId,
+      severity,
+      title: ruleDef ? ruleDef.title : 'City Regulation',
+      message,
+      delta,
+      civicScore: player.civicScore,
+      officerName: enforcer ? enforcer.name : 'City Patrol',
+      timestamp: now
+    });
+
+    if (severity === 'violation' && enforcer && now - enforcer.lastSpokeAt > 3500) {
+      enforcer.lastSpokeAt = now;
+      const callout = {
+        type: 'chat',
+        id: 'npcmsg_' + now + '_' + enforcer.id,
+        senderId: enforcer.id,
+        senderName: `${enforcer.name} [${enforcer.role}]`,
+        senderAccent: enforcer.accentColor,
+        channel: 'nearby',
+        isNpc: true,
+        text: `@${player.name}: ${message}`,
+        x: enforcer.x,
+        y: enforcer.y,
+        timestamp: now
+      };
+      for (const [, other] of players) {
+        if (other.id === player.id || distance(enforcer, other) <= PROXIMITY_RADIUS) {
+          sendTo(other.ws, callout);
+        }
+      }
+    }
+    return true;
   }
 
   function handleMove(player, msg) {
@@ -221,8 +316,53 @@ function createGameServer(options = {}) {
     const resolved = WorldData.resolveCollisions(targetX, targetY);
     player.x = resolved.x;
     player.y = resolved.y;
+    player.sprinting = Boolean(msg.sprinting);
+    if (dist > 0.5) {
+      player.lastMovedAt = Date.now();
+    }
     if (VALID_DIRS.has(msg.dir)) {
       player.dir = msg.dir;
+    }
+
+    // Evaluate real-time municipal rules on movement
+    const ruleCheck = WorldData.evaluatePositionRules(
+      player.x,
+      player.y,
+      player.sprinting && Boolean(msg.moving),
+      Date.now()
+    );
+    if (ruleCheck.violation === 'RED_LIGHT') {
+      applyRuleEvent(
+        player,
+        'RED_LIGHT',
+        'violation',
+        -5,
+        'Stop! Crosswalk signal is RED — wait for GREEN!'
+      );
+    } else if (ruleCheck.violation === 'JAYWALKING') {
+      applyRuleEvent(
+        player,
+        'JAYWALKING',
+        'violation',
+        -5,
+        'Please use the striped scramble crosswalks instead of open lanes!'
+      );
+    } else if (ruleCheck.violation === 'NO_RUNNING') {
+      applyRuleEvent(
+        player,
+        'NO_RUNNING',
+        'violation',
+        -3,
+        'Quiet Zone! Please walk calmly without sprinting here.'
+      );
+    } else if (ruleCheck.crosswalkGreen && player.civicScore < 100) {
+      applyRuleEvent(
+        player,
+        'GREEN_CROSS',
+        'reward',
+        1,
+        'Thank you for crossing safely on GREEN!'
+      );
     }
 
     broadcast(
@@ -274,9 +414,27 @@ function createGameServer(options = {}) {
     const now = Date.now();
     if (!player.chatTimestamps) player.chatTimestamps = [];
     player.chatTimestamps = player.chatTimestamps.filter((t) => now - t < 2000);
-    if (player.chatTimestamps.length >= 5) return; // anti-spam: max 5 msgs per 2s
+    if (player.chatTimestamps.length >= 5) {
+      applyRuleEvent(
+        player,
+        'CIVIC_CONDUCT',
+        'violation',
+        -5,
+        'Slow down! Chat spam violates YoruMachi Civic Conduct.'
+      );
+      return; // anti-spam: max 5 msgs per 2s
+    }
     const text = sanitizeText(msg.text, MAX_CHAT_LEN);
     if (!text) return;
+    if (/\b(spam|scam|idiot|stupid)\b/i.test(text)) {
+      applyRuleEvent(
+        player,
+        'CIVIC_CONDUCT',
+        'violation',
+        -5,
+        'Please keep YoruMachi chat polite and respectful!'
+      );
+    }
     player.chatTimestamps.push(now);
     player.typing = false;
 
@@ -421,6 +579,95 @@ function createGameServer(options = {}) {
   }
 
   function handleInteract(player, msg) {
+    // Check interactive City Service Users & NPCs first
+    const npc = npcs.find((n) => n.id === msg.targetId);
+    if (npc) {
+      if (distance(player, npc) > 110) return;
+      const now = Date.now();
+      npc.lastSpokeAt = now;
+
+      if (npc.roleType === 'police') {
+        const tier =
+          player.civicScore >= 90
+            ? 'Model Citizen'
+            : player.civicScore >= 70
+            ? 'Good Standing'
+            : 'Under Caution';
+        applyRuleEvent(
+          player,
+          'POLICE_CHECK',
+          'reward',
+          player.civicScore < 100 ? 2 : 0,
+          `Civic Report: ${player.civicScore}/100 (${tier}). Cross on GREEN & walk calmly in Quiet Zones!`
+        );
+      } else if (npc.roleType === 'doctor') {
+        player.itemBadge = '💊';
+        broadcast({ type: 'player_item', id: player.id, itemBadge: '💊' });
+        applyRuleEvent(
+          player,
+          'DOCTOR_CHECKUP',
+          'reward',
+          3,
+          'Dr. Yuki completed your health checkup & gave you a vitamin tonic (+3 Civic pts)!'
+        );
+      } else if (npc.roleType === 'vendor') {
+        const snacks = [
+          { name: 'Hot Takoyaki', emoji: '🐙' },
+          { name: 'Mitarashi Dango', emoji: '🍡' },
+          { name: 'Warm Oden', emoji: '🍢' }
+        ];
+        const snack = snacks[Math.floor(Math.random() * snacks.length)];
+        player.itemBadge = snack.emoji;
+        broadcast({ type: 'player_item', id: player.id, itemBadge: snack.emoji });
+        broadcast({
+          type: 'system',
+          id: 'sys_' + now + '_' + player.id,
+          text: `${player.name} bought ${snack.emoji} ${snack.name} from Vendor ${npc.name}!`,
+          timestamp: now
+        });
+      } else if (npc.roleType === 'parcel') {
+        player.itemBadge = '📦';
+        broadcast({ type: 'player_item', id: player.id, itemBadge: '📦' });
+        applyRuleEvent(
+          player,
+          'PARCEL_SIGN',
+          'reward',
+          2,
+          `Signed for an express parcel from ${npc.name}! (+2 Civic pts)`
+        );
+      } else if (npc.roleType === 'ranger') {
+        applyRuleEvent(
+          player,
+          'PARK_STEWARD',
+          'reward',
+          2,
+          'Mei-san thanked you for keeping Sakura Park & Koi Pond peaceful (+2 Civic pts)!'
+        );
+      }
+
+      const line = npc.lines[npc.lineIndex % npc.lines.length];
+      npc.lineIndex++;
+      const npcChat = {
+        type: 'chat',
+        id: 'npcmsg_' + now + '_' + npc.id,
+        senderId: npc.id,
+        senderName: `${npc.name} [${npc.role}]`,
+        senderAccent: npc.accentColor,
+        channel: 'nearby',
+        isNpc: true,
+        text: line,
+        x: npc.x,
+        y: npc.y,
+        timestamp: now
+      };
+      for (const [, other] of players) {
+        if (other.id === player.id || distance(npc, other) <= PROXIMITY_RADIUS) {
+          sendTo(other.ws, npcChat);
+        }
+      }
+      return;
+    }
+
     const spot = WorldData.INTERACTABLES.find((i) => i.id === msg.targetId);
     if (!spot) return;
     if (distance(player, spot) > 95) return;
@@ -636,6 +883,107 @@ function createGameServer(options = {}) {
     ws.on('error', () => removePlayer(ws));
   });
 
+  function shouldNpcWaitForTraffic(npc, nextX, nextY, traffic) {
+    // Entering horizontal road (y: 665..795) -> obey NS pedestrian light
+    const crossingHorizontal =
+      (npc.y <= 665 && nextY > 665) || (npc.y >= 795 && nextY < 795);
+    if (crossingHorizontal && traffic.ns !== 'green') {
+      return true;
+    }
+    // Entering vertical roads (x: 540..710 or x: 1040..1150) -> obey EW pedestrian light
+    const crossingVert1 = (npc.x <= 540 && nextX > 540) || (npc.x >= 710 && nextX < 710);
+    const crossingVert2 = (npc.x <= 1040 && nextX > 1040) || (npc.x >= 1150 && nextX < 1150);
+    if ((crossingVert1 || crossingVert2) && traffic.ew !== 'green') {
+      return true;
+    }
+    return false;
+  }
+
+  const SIM_DT = 0.14;
+  const simInterval = setInterval(() => {
+    const now = Date.now();
+    const traffic = WorldData.getTrafficState(now);
+    let anyMoved = false;
+
+    for (const npc of npcs) {
+      if (!npc.patrol || npc.patrol.length === 0) continue;
+      if (now < npc.waitUntil) {
+        if (npc.moving) {
+          npc.moving = false;
+          anyMoved = true;
+        }
+        continue;
+      }
+
+      const target = npc.patrol[npc.patrolIndex % npc.patrol.length];
+      const dx = target.x - npc.x;
+      const dy = target.y - npc.y;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist < 6) {
+        npc.patrolIndex = (npc.patrolIndex + 1) % npc.patrol.length;
+        npc.moving = false;
+        npc.waitUntil = now + 1400;
+        anyMoved = true;
+        continue;
+      }
+
+      const step = (npc.speed || 70) * SIM_DT;
+      const nx = npc.x + (dx / dist) * Math.min(step, dist);
+      const ny = npc.y + (dy / dist) * Math.min(step, dist);
+
+      if (shouldNpcWaitForTraffic(npc, nx, ny, traffic)) {
+        if (npc.moving) {
+          npc.moving = false;
+          anyMoved = true;
+        }
+        continue;
+      }
+
+      npc.x = nx;
+      npc.y = ny;
+      npc.moving = true;
+      npc.dir =
+        Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up';
+      anyMoved = true;
+    }
+
+    if (players.size > 0) {
+      if (anyMoved) {
+        broadcast({
+          type: 'npcs_sync',
+          npcs: npcs
+            .filter((n) => n.patrol)
+            .map((n) => ({
+              id: n.id,
+              x: Math.round(n.x * 10) / 10,
+              y: Math.round(n.y * 10) / 10,
+              dir: n.dir,
+              moving: n.moving
+            }))
+        });
+      }
+
+      // Check idle roadway loitering rule (> 4 seconds stationary on road)
+      for (const [, p] of players) {
+        if (p.sittingOn) continue;
+        if (now - p.lastMovedAt > 4000) {
+          const check = WorldData.evaluatePositionRules(p.x, p.y, false, now);
+          if (check.onRoad && !check.violation) {
+            applyRuleEvent(
+              p,
+              'ROAD_LOITER',
+              'violation',
+              -4,
+              'Please do not stand idle in active avenue lanes!'
+            );
+          }
+        }
+      }
+    }
+  }, 140);
+  simInterval.unref();
+
   // Periodic keepalive ping
   const pingInterval = setInterval(() => {
     for (const [, p] of players) {
@@ -652,6 +1000,7 @@ function createGameServer(options = {}) {
     occupiedSeats,
     PROXIMITY_RADIUS,
     close: () => {
+      clearInterval(simInterval);
       clearInterval(pingInterval);
       for (const [, p] of players) {
         p.ws.close(1001, 'Server shutting down');
