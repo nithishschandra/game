@@ -4,6 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { createWebSocketServer } = require('./lib/ws-server');
 const WorldData = require('./lib/world-data');
+const { TrafficSystem, POLICE_STATES, getVehicleSpec } = require('./lib/traffic-system');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const LIB_DIR = path.join(__dirname, 'lib');
@@ -62,7 +63,7 @@ const VALID_GENDERS = new Set(['male', 'female']);
 const VALID_AGE_GROUPS = new Set(['adult', 'kid']);
 const VALID_DIRS = new Set(['up', 'down', 'left', 'right']);
 const VALID_EMOTES = new Set(['wave', 'heart', 'laugh', 'ramen', 'tea', 'sakura', 'music', 'sparkle']);
-const VALID_VEHICLES = new Set(['none', 'bicycle', 'bike', 'car', 'police_car', 'police_bike']);
+const VALID_VEHICLES = new Set(['none', 'bicycle', 'bike', 'car', 'bus', 'truck', 'police_car', 'police_bike']);
 
 const VENDING_ITEMS = [
   { name: 'Melon Soda', jp: 'メロンソーダ', emoji: '🍈' },
@@ -108,6 +109,14 @@ function createGameServer(options = {}) {
     lastSpokeAt: 0
   }));
 
+  const trafficSystem = new TrafficSystem({
+    players,
+    npcs,
+    sendTo,
+    broadcast,
+    applyRuleEvent: (...args) => applyRuleEvent(...args)
+  });
+
   function publicNpc(n) {
     return {
       id: n.id,
@@ -131,6 +140,8 @@ function createGameServer(options = {}) {
       vehicle: n.vehicle || 'none',
       sellItem: n.sellItem || null,
       sellGoods: n.sellGoods || null,
+      aiState: n.aiState || null,
+      sirensActive: Boolean(n.sirensActive),
       isNpc: true
     };
   }
@@ -161,7 +172,14 @@ function createGameServer(options = {}) {
       civicScore: p.civicScore,
       vehicle: p.vehicle || 'none',
       gender: p.gender || 'female',
-      ageGroup: p.ageGroup || 'adult'
+      ageGroup: p.ageGroup || 'adult',
+      wantedLevel: p.wantedLevel || 0,
+      finesOwed: p.finesOwed || 0,
+      walletYen: p.walletYen ?? 60000,
+      vehicleHealth: p.vehicleHealth ?? 100,
+      vehicleMaxHealth: p.vehicleMaxHealth ?? 100,
+      vehicleDamage: p.vehicleDamage || null,
+      arrested: Boolean(p.arrested)
     };
   }
 
@@ -233,6 +251,7 @@ function createGameServer(options = {}) {
     };
 
     ws.playerId = id;
+    trafficSystem.initPlayerTrafficState(player);
     players.set(id, player);
 
     sendTo(ws, {
@@ -242,6 +261,7 @@ function createGameServer(options = {}) {
       worldTimeOffset: Date.now() - startTime,
       civicScore: player.civicScore,
       rules: WorldData.CITY_RULES,
+      trafficConfig: WorldData.TRAFFIC_CONFIG,
       players: Array.from(players.values()).map(publicPlayer),
       npcs: npcs.map(publicNpc),
       occupiedSeats: Object.fromEntries(occupiedSeats),
@@ -318,6 +338,14 @@ function createGameServer(options = {}) {
   function handleMove(player, msg) {
     if (typeof msg.x !== 'number' || typeof msg.y !== 'number') return;
     if (!Number.isFinite(msg.x) || !Number.isFinite(msg.y)) return;
+    if (player.arrested) return;
+    if (player.vehicle && player.vehicle !== 'none' && player.vehicleDamage && player.vehicleDamage.immobilized) {
+      return;
+    }
+
+    const now = Date.now();
+    const dtSec = Math.max(0.03, Math.min(0.45, (now - (player.lastSampleAt || now - 50)) / 1000));
+    player.lastSampleAt = now;
 
     // If moving, stand up from seat automatically
     if (player.sittingOn && (Math.abs(msg.x - player.x) > 4 || Math.abs(msg.y - player.y) > 4)) {
@@ -328,8 +356,12 @@ function createGameServer(options = {}) {
       player.sittingOn = null;
     }
 
-    // Clamp step distance slightly to prevent teleport exploits while allowing smooth sync
-    const maxStep = player.vehicle === 'car' || player.vehicle === 'police_car' ? 240 : 140;
+    const prevX = player.x;
+    const prevY = player.y;
+
+    // Clamp step distance proportional to authoritative vehicle spec
+    const spec = getVehicleSpec(player.vehicle || 'none');
+    const maxStep = Math.max(140, spec.turboUnits * 0.35);
     const dx = msg.x - player.x;
     const dy = msg.y - player.y;
     const dist = Math.hypot(dx, dy);
@@ -341,16 +373,19 @@ function createGameServer(options = {}) {
       targetY = player.y + dy * scale;
     }
 
-    const resolved = WorldData.resolveCollisions(targetX, targetY);
+    const resolved = WorldData.resolveCollisions(targetX, targetY, Math.max(16, spec.radius * 0.72));
     player.x = resolved.x;
     player.y = resolved.y;
     player.sprinting = Boolean(msg.sprinting);
     if (dist > 0.5) {
-      player.lastMovedAt = Date.now();
+      player.lastMovedAt = now;
     }
     if (VALID_DIRS.has(msg.dir)) {
       player.dir = msg.dir;
     }
+
+    trafficSystem.evaluateMovePhysicsAndRules(player, prevX, prevY, player.x, player.y, dtSec, msg);
+    trafficSystem.handleWallCollision(player, targetX, targetY, resolved.x, resolved.y);
 
     // Evaluate real-time municipal rules on movement
     const ruleCheck = WorldData.evaluatePositionRules(
@@ -799,6 +834,22 @@ function createGameServer(options = {}) {
         emote: 'sparkle',
         timestamp: Date.now()
       });
+      return;
+    }
+
+    if (spot.type === 'repair') {
+      trafficSystem.repairPlayerVehicle(player);
+      const paid = trafficSystem.payPlayerFines(player);
+      sendTo(player.ws, {
+        type: 'police_notice',
+        kind: 'service_complete',
+        message: paid > 0
+          ? `Vehicle repaired to 100% & ¥${paid.toLocaleString()} in traffic fines settled!`
+          : 'Auto Service: Your vehicle has been restored to 100% health!',
+        walletYen: player.walletYen,
+        finesOwed: player.finesOwed,
+        timestamp: Date.now()
+      });
     }
   }
 
@@ -808,6 +859,7 @@ function createGameServer(options = {}) {
   }
 
   function handleVehicle(player, msg) {
+    if (player.arrested) return;
     const nextVehicle = VALID_VEHICLES.has(msg.vehicle) ? msg.vehicle : 'none';
     if (player.sittingOn && nextVehicle !== 'none' && occupiedSeats.get(player.sittingOn) === player.id) {
       occupiedSeats.delete(player.sittingOn);
@@ -815,6 +867,7 @@ function createGameServer(options = {}) {
       player.sittingOn = null;
     }
     player.vehicle = nextVehicle;
+    trafficSystem.onVehicleChanged(player, nextVehicle);
     broadcast({ type: 'player_vehicle', id: player.id, vehicle: player.vehicle });
   }
 
@@ -823,6 +876,7 @@ function createGameServer(options = {}) {
     if (!id || !players.has(id)) return;
     const player = players.get(id);
     players.delete(id);
+    trafficSystem.cleanupDisconnectedPlayer(player);
 
     if (player.sittingOn && occupiedSeats.get(player.sittingOn) === id) {
       occupiedSeats.delete(player.sittingOn);
@@ -955,6 +1009,14 @@ function createGameServer(options = {}) {
         case 'vehicle':
           handleVehicle(player, msg);
           break;
+        case 'repair_vehicle':
+          if (!player.arrested && player.vehicle !== 'none' && (player.speedKmh || 0) < 4) {
+            trafficSystem.repairPlayerVehicle(player);
+          }
+          break;
+        case 'pay_fines':
+          trafficSystem.payPlayerFines(player);
+          break;
       }
     });
 
@@ -984,7 +1046,45 @@ function createGameServer(options = {}) {
     const traffic = WorldData.getTrafficState(now);
     const syncedNpcs = [];
 
+    // Step collisions, accident attribution, wanted levels & Police / EMS AI FSM
+    trafficSystem.stepSimulation(SIM_DT);
+
     for (const npc of npcs) {
+      // Handle pedestrians fleeing nearby accidents
+      if (now < (npc.fleeUntil || 0)) {
+        const nextPos = WorldData.resolveCollisions(npc.x + (npc.fleeVx || 0) * SIM_DT, npc.y + (npc.fleeVy || 0) * SIM_DT);
+        npc.x = nextPos.x;
+        npc.y = nextPos.y;
+        npc.moving = true;
+        syncedNpcs.push({
+          id: npc.id,
+          x: Math.round(npc.x * 10) / 10,
+          y: Math.round(npc.y * 10) / 10,
+          dir: npc.dir,
+          moving: true,
+          aiState: npc.aiState,
+          sirensActive: Boolean(npc.sirensActive)
+        });
+        continue;
+      }
+
+      // Skip standard patrol loop for police/ambulance actively executing FSM tasks
+      if (
+        (npc.roleType === 'police' && npc.aiState && npc.aiState !== POLICE_STATES.PATROLLING) ||
+        (npc.id === 'svc_ambulance' && npc.targetAccidentId)
+      ) {
+        syncedNpcs.push({
+          id: npc.id,
+          x: Math.round(npc.x * 10) / 10,
+          y: Math.round(npc.y * 10) / 10,
+          dir: npc.dir,
+          moving: Boolean(npc.moving),
+          aiState: npc.aiState,
+          sirensActive: Boolean(npc.sirensActive)
+        });
+        continue;
+      }
+
       if (!npc.patrol || npc.patrol.length === 0) continue;
       if (now < npc.waitUntil) {
         if (npc.moving) {
@@ -994,7 +1094,9 @@ function createGameServer(options = {}) {
             x: Math.round(npc.x * 10) / 10,
             y: Math.round(npc.y * 10) / 10,
             dir: npc.dir,
-            moving: false
+            moving: false,
+            aiState: npc.aiState,
+            sirensActive: Boolean(npc.sirensActive)
           });
         }
         continue;
@@ -1014,12 +1116,15 @@ function createGameServer(options = {}) {
           x: Math.round(npc.x * 10) / 10,
           y: Math.round(npc.y * 10) / 10,
           dir: npc.dir,
-          moving: false
+          moving: false,
+          aiState: npc.aiState,
+          sirensActive: Boolean(npc.sirensActive)
         });
         continue;
       }
 
-      const step = (npc.speed || 70) * SIM_DT;
+      const slowFactor = now < (npc.slowUntil || 0) ? 0.42 : 1.0;
+      const step = (npc.speed || 70) * slowFactor * SIM_DT;
       const nx = npc.x + (dx / dist) * Math.min(step, dist);
       const ny = npc.y + (dy / dist) * Math.min(step, dist);
 
@@ -1031,7 +1136,9 @@ function createGameServer(options = {}) {
             x: Math.round(npc.x * 10) / 10,
             y: Math.round(npc.y * 10) / 10,
             dir: npc.dir,
-            moving: false
+            moving: false,
+            aiState: npc.aiState,
+            sirensActive: Boolean(npc.sirensActive)
           });
         }
         continue;
@@ -1047,7 +1154,9 @@ function createGameServer(options = {}) {
         x: Math.round(npc.x * 10) / 10,
         y: Math.round(npc.y * 10) / 10,
         dir: npc.dir,
-        moving: true
+        moving: true,
+        aiState: npc.aiState,
+        sirensActive: Boolean(npc.sirensActive)
       });
     }
 
@@ -1092,7 +1201,9 @@ function createGameServer(options = {}) {
   return {
     httpServer,
     players,
+    npcs,
     occupiedSeats,
+    trafficSystem,
     PROXIMITY_RADIUS,
     close: () => {
       clearInterval(simInterval);
