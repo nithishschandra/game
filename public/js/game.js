@@ -17,20 +17,16 @@
   const {
     getThemeEnv,
     getGroundHeight,
-    drawGround,
-    drawBuilding,
-    drawToriiGate,
-    drawInteractable,
-    drawInteractablePromptOverlay,
-    drawTree,
-    drawOverheadLanterns,
-    drawTrainOverpass,
-    drawSakuraPetals,
-    drawPlayground,
-    drawWalkTarget
+    drawWorld,
+    drawInteractablePromptOverlay
   } = window.WorldRenderer;
 
-  const { drawCharacter, drawCharacterOverlay } = window.CharacterRenderer;
+  const {
+    drawCharacter,
+    drawCharacterOverlay,
+    triggerCharacterGesture,
+    pruneStaleCharacters
+  } = window.CharacterRenderer;
 
   // DOM Elements
   const canvas = document.getElementById('gameCanvas');
@@ -38,7 +34,7 @@
   const overlayCanvas = document.getElementById('overlayCanvas');
   const overlayCtx = overlayCanvas.getContext('2d');
   const previewCanvas = document.getElementById('previewCanvas');
-  const previewGL = window.GL3D.createEngine(previewCanvas);
+  const previewGL = window.GL3D.createEngine(previewCanvas, { isPreview: true });
   const minimapCanvas = document.getElementById('minimapCanvas');
   const minimapCtx = minimapCanvas.getContext('2d');
 
@@ -118,7 +114,10 @@
   let cityRules = CITY_RULES || [];
   let ruleToastTimer = null;
 
-  const camera = { x: 580, y: 540, zoom: 1.0 };
+  const camera = { x: 580, y: 540, zoom: 1.0, orbitYaw: 0.0, orbitPitch: 0.0 };
+  let isDraggingOrbit = false;
+  let lastDragX = 0;
+  let lastDragY = 0;
 
   const LANDMARK_COORDS = {
     station: { x: 520, y: 520 },
@@ -129,8 +128,6 @@
 
   function resizeCanvas() {
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.floor(window.innerWidth * dpr);
-    canvas.height = Math.floor(window.innerHeight * dpr);
     overlayCanvas.width = Math.floor(window.innerWidth * dpr);
     overlayCanvas.height = Math.floor(window.innerHeight * dpr);
     overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -138,8 +135,30 @@
   window.addEventListener('resize', resizeCanvas);
   resizeCanvas();
 
-  // Live 3D preview rendering in join modal
+  // Live 3D preview studio pedestal
+  let previewPedestalRing = null;
+  if (previewGL && previewGL.THREE) {
+    const T = previewGL.THREE;
+    const ped = new T.Mesh(
+      new T.CylinderGeometry(18, 19, 4, 24),
+      new T.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.45 })
+    );
+    ped.position.set(0, -2, 0);
+    previewGL.worldRoot.add(ped);
+
+    previewPedestalRing = new T.Mesh(
+      new T.RingGeometry(16, 18.2, 32),
+      new T.MeshBasicMaterial({ color: 0xf472b6, side: T.DoubleSide })
+    );
+    previewPedestalRing.rotation.x = -Math.PI / 2;
+    previewPedestalRing.position.set(0, 0.15, 0);
+    previewGL.worldRoot.add(previewPedestalRing);
+  }
+
+  let lastPreviewNow = performance.now();
   function renderPreview(now) {
+    const dt = Math.min(0.05, (now - lastPreviewNow) / 1000);
+    lastPreviewNow = now;
     if (!joined && previewGL) {
       const timeSec = now / 1000;
       const previewEnv = {
@@ -150,31 +169,23 @@
         fogFar: 600,
         lightDir: [0.45, 0.78, 0.55],
         lightColor: [0.95, 0.92, 1.0],
-        skyAmbient: [0.42, 0.4, 0.62],
-        groundAmbient: [0.22, 0.2, 0.34]
+        skyAmbient: [0.55, 0.52, 0.75],
+        groundAmbient: [0.28, 0.25, 0.40],
+        hemiIntensity: 1.25,
+        dirIntensity: 2.0
       };
       previewGL.beginFrame(
-        previewCanvas.width,
-        previewCanvas.height,
-        [0, 34, 92],
+        previewCanvas.clientWidth || previewCanvas.width,
+        previewCanvas.clientHeight || previewCanvas.height,
+        [0, 27, 74],
         [0, 21, 0],
         38,
         previewEnv
       );
 
-      // Glowing 3D avatar pedestal
-      previewGL.drawMesh('cylinder', {
-        x: 0, y: -2.2, z: 0,
-        sx: 38, sy: 4.4, sz: 38,
-        color: '#1e293b', spec: 0.35
-      });
-      previewGL.drawMesh('ring', {
-        x: 0, y: 0.2, z: 0,
-        sx: 20, sy: 1, sz: 20,
-        color: accentColorInput.value || '#f472b6',
-        emissive: accentColorInput.value || '#f472b6',
-        emissiveIntensity: 0.75
-      });
+      if (previewPedestalRing) {
+        previewPedestalRing.material.color.set(accentColorInput.value || '#f472b6');
+      }
 
       const [selGender, selAge] = (characterTypeSelect ? characterTypeSelect.value : 'female_adult').split('_');
       const previewChar = {
@@ -191,15 +202,18 @@
         x: 0,
         y: 0,
         dir: 'down',
-        moving: true
+        moving: false
       };
       drawCharacter(previewGL, previewChar, timeSec, false, false, {
+        dt,
+        isPreview: true,
         groundY: 0,
         worldX: 0,
         worldZ: 0,
-        yawOverride: Math.sin(timeSec * 0.95) * 0.52,
+        yawOverride: Math.sin(timeSec * 0.75) * 0.52,
         hideRings: true
       });
+      previewGL.render();
     }
     requestAnimationFrame(renderPreview);
   }
@@ -341,6 +355,7 @@
 
       case 'player_emote': {
         activeEmotes.set(msg.id, { emote: msg.emote, startedAt: performance.now() });
+        triggerCharacterGesture(gl3d, msg.id, 'wave', 2.4);
         break;
       }
 
@@ -431,6 +446,7 @@
 
     if (withEffects) {
       addSpeechBubble(msg.senderId, msg.text, msg.channel === 'whisper');
+      triggerCharacterGesture(gl3d, msg.senderId, 'talk', 2.2);
       if (msg.senderId !== selfId) {
         window.GameAudio.playChatPop(msg.channel === 'whisper');
       }
@@ -845,6 +861,14 @@
       walkTarget = null;
     }
 
+    if (e.code === 'Space') {
+      e.preventDefault();
+      const me = players.get(selfId);
+      if (me && !me.sittingOn && (me.vehicle || 'none') === 'none' && !(me.jumpY > 0.5)) {
+        me.jumpVel = 98;
+      }
+    }
+
     if (k === 'e') {
       const me = players.get(selfId);
       const spot = getNearestInteractable(me);
@@ -858,12 +882,33 @@
     keys.delete(e.key.toLowerCase());
   });
 
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('mousedown', (e) => {
+    if (e.button === 2) {
+      isDraggingOrbit = true;
+      lastDragX = e.clientX;
+      lastDragY = e.clientY;
+    }
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!isDraggingOrbit) return;
+    const dx = e.clientX - lastDragX;
+    const dy = e.clientY - lastDragY;
+    lastDragX = e.clientX;
+    lastDragY = e.clientY;
+    camera.orbitYaw -= dx * 0.006;
+    camera.orbitPitch = Math.max(-0.35, Math.min(0.45, camera.orbitPitch + dy * 0.004));
+  });
+  window.addEventListener('mouseup', (e) => {
+    if (e.button === 2) isDraggingOrbit = false;
+  });
+
   canvas.addEventListener(
     'wheel',
     (e) => {
       if (!joined) return;
       e.preventDefault();
-      camera.zoom = Math.max(0.65, Math.min(1.55, camera.zoom + e.deltaY * 0.0008));
+      camera.zoom = Math.max(0.55, Math.min(1.65, camera.zoom + e.deltaY * 0.0008));
     },
     { passive: false }
   );
@@ -990,6 +1035,7 @@
         me.dir = vy > 0 ? 'down' : 'up';
       }
       me.moving = true;
+      me.sprinting = sprinting;
 
       if (nowMs - lastNetMoveSent > 48) {
         lastNetMoveSent = nowMs;
@@ -997,17 +1043,32 @@
       }
     } else if (me.moving) {
       me.moving = false;
+      me.sprinting = false;
       sendPacket({ type: 'move', x: me.x, y: me.y, dir: me.dir, moving: false, sprinting: false });
+    }
+
+    // Jump vertical arc physics
+    if ((me.jumpY || 0) > 0 || (me.jumpVel || 0) > 0) {
+      me.jumpY = (me.jumpY || 0) + (me.jumpVel || 0) * dt;
+      me.jumpVel = (me.jumpVel || 0) - 295 * dt;
+      if (me.jumpY <= 0) {
+        me.jumpY = 0;
+        me.jumpVel = 0;
+      }
     }
 
     // Interpolate remote players
     for (const [id, p] of players) {
       if (id === selfId) continue;
       const lerp = Math.min(1, dt * 14);
-      p.x += (p.targetX - p.x) * lerp;
-      p.y += (p.targetY - p.y) * lerp;
+      const dx = p.targetX - p.x;
+      const dy = p.targetY - p.y;
+      p.sprinting = Math.hypot(dx, dy) > 22;
+      p.x += dx * lerp;
+      p.y += dy * lerp;
       if (Math.hypot(p.targetX - p.x, p.targetY - p.y) < 1.2) {
         p.moving = false;
+        p.sprinting = false;
       }
     }
 
@@ -1036,87 +1097,66 @@
     const w = window.innerWidth;
     const h = window.innerHeight;
     const env = getThemeEnv(themeName);
+    const me = players.get(selfId);
 
-    // Scenic camera orbit behind join screen, or 3rd-person follow in-game
+    // Scenic camera orbit behind join screen, or smooth 3rd-person follow with occlusion safety
     let camTargetX = camera.x;
     let camTargetZ = camera.y;
     let camEye;
     let camLook;
+    let focusPos = null;
     if (!joined) {
       camTargetX = 640 + Math.sin(timeSec * 0.14) * 180;
       camTargetZ = 560 + Math.cos(timeSec * 0.11) * 140;
-      camEye = [camTargetX + Math.sin(timeSec * 0.18) * 120, 295, camTargetZ + 380];
+      camEye = [camTargetX + Math.sin(timeSec * 0.18) * 120, 240, camTargetZ + 330];
       camLook = [camTargetX, 32, camTargetZ - 40];
     } else {
       const zScale = camera.zoom;
-      camEye = [camTargetX, 295 * zScale, camTargetZ + 360 * zScale];
-      camLook = [camTargetX, 22, camTargetZ - 18];
+      const rad = 225 * zScale;
+      const height = Math.max(68, (165 + camera.orbitPitch * 180) * zScale);
+      const yaw = camera.orbitYaw;
+      camEye = [
+        camTargetX + Math.sin(yaw) * rad,
+        height,
+        camTargetZ + Math.cos(yaw) * rad
+      ];
+      camLook = [camTargetX, 24, camTargetZ - 6];
+      if (me) {
+        focusPos = { x: me.x, y: getGroundHeight(me.x, me.y) + (me.jumpY || 0), z: me.y };
+      }
     }
 
-    gl3d.beginFrame(w, h, camEye, camLook, 44, env);
+    gl3d.beginFrame(w, h, camEye, camLook, 44, env, focusPos);
 
-    // Ground, roads, sidewalks, crosswalks, traffic lights, streetlamps
-    drawGround(gl3d, timeSec, themeName, camTargetX, camTargetZ);
-
-    const me = players.get(selfId);
     const nearestSpot = getNearestInteractable(me);
-    const inView = (x, y, padX = 1650, padZ = 1450) =>
+    drawWorld(gl3d, dt, timeSec, themeName, camTargetX, camTargetZ, occupiedSeats, nearestSpot ? nearestSpot.id : null, walkTarget);
+
+    const activeIds = new Set();
+    const inView = (x, y, padX = 1450, padZ = 1250) =>
       Math.abs(x - camTargetX) <= padX && Math.abs(y - camTargetZ) <= padZ;
 
-    // Solid buildings first, koi pond after (water translucency), culled to camera window
-    for (const b of BUILDINGS) {
-      if (b.type === 'pond') continue;
-      if (!inView(b.x + b.w * 0.5, b.y + b.h * 0.5, 1800, 1600)) continue;
-      drawBuilding(gl3d, b, timeSec, themeName);
-    }
-    for (const b of BUILDINGS) {
-      if (b.type !== 'pond') continue;
-      if (!inView(b.x + b.w * 0.5, b.y + b.h * 0.5, 1800, 1600)) continue;
-      drawBuilding(gl3d, b, timeSec, themeName);
-    }
-
-    if (inView(330, 1135)) {
-      drawToriiGate(gl3d);
-    }
-
-    for (const pg of PLAYGROUNDS) {
-      if (!inView(pg.x + pg.w * 0.5, pg.y + pg.h * 0.5)) continue;
-      drawPlayground(gl3d, pg, timeSec);
-    }
-
-    for (const spot of INTERACTABLES) {
-      if (!inView(spot.x, spot.y)) continue;
-      drawInteractable(
-        gl3d,
-        spot,
-        occupiedSeats.has(spot.id),
-        nearestSpot && nearestSpot.id === spot.id,
-        timeSec,
-        themeName
-      );
-    }
-
-    for (const t of TREES) {
-      if (!inView(t.x, t.y)) continue;
-      drawTree(gl3d, t, timeSec);
-    }
-
-    for (const [, npc] of npcs) {
-      if (!inView(npc.x, npc.y)) continue;
-      drawCharacter(gl3d, npc, timeSec, false, false);
+    for (const [id, npc] of npcs) {
+      activeIds.add(id);
+      const distToCam = Math.hypot(npc.x - camTargetX, npc.y - camTargetZ);
+      drawCharacter(gl3d, npc, timeSec, false, false, {
+        dt,
+        distToCam,
+        activeEmote: activeEmotes.get(id)
+      });
     }
 
     for (const [id, p] of players) {
-      if (!inView(p.x, p.y)) continue;
-      drawCharacter(gl3d, p, timeSec, id === selfId, id === selectedPlayerId);
+      activeIds.add(id);
+      const distToCam = Math.hypot(p.x - camTargetX, p.y - camTargetZ);
+      drawCharacter(gl3d, p, timeSec, id === selfId, id === selectedPlayerId, {
+        dt,
+        distToCam,
+        activeEmote: activeEmotes.get(id)
+      });
     }
+    pruneStaleCharacters(gl3d, activeIds);
 
-    if (inView(1460, 340)) {
-      drawOverheadLanterns(gl3d, timeSec, themeName);
-    }
-    drawTrainOverpass(gl3d, timeSec, themeName, camTargetX, camTargetZ);
-    drawWalkTarget(gl3d, walkTarget, timeSec);
-    drawSakuraPetals(gl3d, dt, timeSec, camTargetX, camTargetZ);
+    gl3d.render();
 
     // Crisp 2D HUD overlay for projected nameplates, speech bubbles, emotes & [E] prompts
     overlayCtx.clearRect(0, 0, w, h);
@@ -1130,7 +1170,7 @@
 
       const overlayItems = [];
       for (const [, npc] of npcs) {
-        if (!inView(npc.x, npc.y)) continue;
+        if (!inView(npc.x, npc.y, 750, 680)) continue;
         const gY = getGroundHeight(npc.x, npc.y);
         const projFeet = gl3d.project(npc.x, gY, npc.y);
         const projHead = gl3d.project(npc.x, gY + 46, npc.y);
@@ -1138,7 +1178,7 @@
       }
       for (const [id, p] of players) {
         if (!inView(p.x, p.y)) continue;
-        const gY = getGroundHeight(p.x, p.y);
+        const gY = getGroundHeight(p.x, p.y) + (p.jumpY || 0);
         const seatOff = p.sittingOn ? 4.5 : 0;
         const projFeet = gl3d.project(p.x, gY - seatOff, p.y);
         const projHead = gl3d.project(p.x, gY + 46 - seatOff, p.y);

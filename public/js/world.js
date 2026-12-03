@@ -1,1304 +1,1089 @@
-(function (root) {
-  const { WORLD_WIDTH, WORLD_HEIGHT, STREETS, CONNECTOR_STREETS, BUILDINGS, INTERACTABLES, TREES } =
-    root.WorldData;
+import * as THREE from 'three';
+import {
+  getCityPBRSet,
+  getEnvGroundPBR,
+  buildShopInteriorTexture
+} from './pbr-materials.js';
 
-  // Static sakura petals in a camera-local wrapped space so density stays lush across the huge map
-  const PETALS = Array.from({ length: 110 }, (_, i) => ({
-    x: (i * 197) % 2400,
-    y: (i * 313) % 1800,
-    h: 18 + ((i * 53) % 95),
-    vx: 18 + (i % 5) * 6,
-    vy: 14 + (i % 4) * 5,
-    vh: 7 + (i % 3) * 3,
-    size: 2.8 + (i % 3) * 1.1,
-    phase: i * 0.7
-  }));
+const { WORLD_WIDTH, WORLD_HEIGHT, STREETS, CONNECTOR_STREETS, BUILDINGS, PLAYGROUNDS, INTERACTABLES, TREES } =
+  window.WorldData;
 
-  const KOI_FISH = [
-    { offsetX: 80, offsetY: 70, speed: 0.7, color: '#fb7185', phase: 0 },
-    { offsetX: 165, offsetY: 115, speed: 0.55, color: '#f97316', phase: 1.9 },
-    { offsetX: 230, offsetY: 80, speed: 0.65, color: '#f8fafc', phase: 3.7 },
-    { offsetX: 130, offsetY: 165, speed: 0.5, color: '#fbbf24', phase: 5.1 }
-  ];
+const THEMES = {
+  night: {
+    skyTop: [0.02, 0.03, 0.09],
+    skyHorizon: [0.09, 0.13, 0.26],
+    fogColor: [0.05, 0.08, 0.17],
+    fogNear: 760,
+    fogFar: 2350,
+    lightDir: [0.45, 0.72, 0.48],
+    lightColor: [0.58, 0.68, 0.94],
+    skyAmbient: [0.34, 0.42, 0.64],
+    groundAmbient: [0.16, 0.18, 0.28],
+    hemiIntensity: 1.25,
+    dirIntensity: 1.35,
+    envIntensity: 0.72,
+    exposure: 1.12,
+    asphalt: '#1a2238',
+    sidewalk: '#384562',
+    curb: '#526184',
+    alleyStone: '#37304f',
+    parkGrass: '#1c473e',
+    parkPath: '#635e7c',
+    roadLine: '#cbd5e1',
+    glowAlpha: 1.0
+  },
+  sunset: {
+    skyTop: [0.18, 0.11, 0.30],
+    skyHorizon: [0.85, 0.40, 0.30],
+    fogColor: [0.40, 0.23, 0.31],
+    fogNear: 780,
+    fogFar: 2450,
+    lightDir: [0.70, 0.42, 0.50],
+    lightColor: [1.0, 0.68, 0.46],
+    skyAmbient: [0.58, 0.40, 0.52],
+    groundAmbient: [0.28, 0.20, 0.26],
+    hemiIntensity: 1.35,
+    dirIntensity: 1.85,
+    envIntensity: 0.78,
+    exposure: 1.08,
+    asphalt: '#332a46',
+    sidewalk: '#52446a',
+    curb: '#6e5b8b',
+    alleyStone: '#583f5f',
+    parkGrass: '#2c583f',
+    parkPath: '#80697b',
+    roadLine: '#fed7aa',
+    glowAlpha: 0.78
+  },
+  day: {
+    skyTop: [0.24, 0.54, 0.90],
+    skyHorizon: [0.76, 0.90, 0.99],
+    fogColor: [0.68, 0.83, 0.95],
+    fogNear: 950,
+    fogFar: 2800,
+    lightDir: [0.45, 0.85, 0.35],
+    lightColor: [1.0, 0.97, 0.91],
+    skyAmbient: [0.64, 0.76, 0.94],
+    groundAmbient: [0.38, 0.40, 0.42],
+    hemiIntensity: 1.45,
+    dirIntensity: 2.15,
+    envIntensity: 0.85,
+    exposure: 1.02,
+    asphalt: '#3c495e',
+    sidewalk: '#75859b',
+    curb: '#94a3b8',
+    alleyStone: '#867e78',
+    parkGrass: '#327858',
+    parkPath: '#d1d5db',
+    roadLine: '#f8fafc',
+    glowAlpha: 0.25
+  }
+};
 
-  const THEMES = {
-    night: {
-      skyTop: [0.03, 0.04, 0.11],
-      skyHorizon: [0.09, 0.12, 0.24],
-      fogColor: [0.06, 0.08, 0.17],
-      fogNear: 700,
-      fogFar: 2250,
-      lightDir: [0.45, 0.75, 0.48],
-      lightColor: [0.52, 0.62, 0.88],
-      skyAmbient: [0.22, 0.27, 0.45],
-      groundAmbient: [0.12, 0.13, 0.22],
-      asphalt: '#161b2e',
-      sidewalk: '#27304a',
-      curb: '#3b476b',
-      alleyStone: '#2c2840',
-      parkGrass: '#173832',
-      parkPath: '#524e68',
-      roadLine: '#cbd5e1',
-      glowAlpha: 1.0
-    },
-    sunset: {
-      skyTop: [0.17, 0.11, 0.29],
-      skyHorizon: [0.76, 0.36, 0.29],
-      fogColor: [0.36, 0.21, 0.29],
-      fogNear: 750,
-      fogFar: 2350,
-      lightDir: [0.68, 0.45, 0.52],
-      lightColor: [1.0, 0.66, 0.46],
-      skyAmbient: [0.48, 0.32, 0.44],
-      groundAmbient: [0.24, 0.17, 0.24],
-      asphalt: '#2b233c',
-      sidewalk: '#423656',
-      curb: '#5c4b75',
-      alleyStone: '#49344f',
-      parkGrass: '#284a37',
-      parkPath: '#745e70',
-      roadLine: '#fed7aa',
-      glowAlpha: 0.78
-    },
-    day: {
-      skyTop: [0.24, 0.53, 0.88],
-      skyHorizon: [0.72, 0.88, 0.98],
-      fogColor: [0.65, 0.81, 0.94],
-      fogNear: 900,
-      fogFar: 2600,
-      lightDir: [0.45, 0.85, 0.35],
-      lightColor: [1.0, 0.97, 0.9],
-      skyAmbient: [0.52, 0.64, 0.82],
-      groundAmbient: [0.32, 0.34, 0.36],
-      asphalt: '#334155',
-      sidewalk: '#64748b',
-      curb: '#94a3b8',
-      alleyStone: '#78716c',
-      parkGrass: '#2d6a4f',
-      parkPath: '#cbd5e1',
-      roadLine: '#f8fafc',
-      glowAlpha: 0.28
-    }
-  };
+const BLOCK_X_RANGES = [
+  [24, 1040],
+  [1150, 2220],
+  [2300, 2620],
+  [2700, 3020],
+  [3100, 3420],
+  [3546, 3860],
+  [3940, 4260],
+  [4340, 4660],
+  [4740, 5060],
+  [5140, 5460]
+];
+const BLOCK_Y_RANGES = [
+  [24, 665],
+  [795, 1480],
+  [1560, 1840],
+  [1920, 2200],
+  [2326, 2600],
+  [2680, 2960],
+  [3040, 3320],
+  [3400, 3680],
+  [3806, 4060],
+  [4140, 4420]
+];
 
-  // Cached signboard textures keyed by WebGL context + building id
-  const signTextureMap = new WeakMap();
+export function getThemeEnv(themeName) {
+  return THEMES[themeName] || THEMES.night;
+}
 
-  function getThemeEnv(themeName) {
-    return THEMES[themeName] || THEMES.night;
+export function getGroundHeight(x, y) {
+  for (const st of STREETS) {
+    if (x >= st.x && x <= st.x + st.w && y >= st.y && y <= st.y + st.h) return 0.0;
+  }
+  for (const st of CONNECTOR_STREETS) {
+    if (x >= st.x && x <= st.x + st.w && y >= st.y && y <= st.y + st.h) return 0.0;
+  }
+  if (x >= 24 && x <= WORLD_WIDTH - 24 && y >= 24 && y <= WORLD_HEIGHT - 24) return 2.5;
+  return 0.0;
+}
+
+function drawRoundedRect2D(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+function makeSignTexture(engine, b) {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+
+  ctx.fillStyle = '#090f22';
+  drawRoundedRect2D(ctx, 4, 4, 504, 120, 20);
+  ctx.fill();
+
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = b.accent || '#38bdf8';
+  ctx.stroke();
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 46px "Segoe UI", "Yu Gothic", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(b.jp, 256, 48);
+
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = 'bold 24px "Segoe UI", sans-serif';
+  ctx.fillText(b.label.toUpperCase(), 256, 94);
+
+  return engine.createTextureFromCanvas(c, true);
+}
+
+class CitySceneController {
+  constructor(engine) {
+    this.engine = engine;
+    this.lastTheme = '';
+    this.themeTargets = []; // { mat, kind }
+    this.glowMaterials = []; // { mat, baseIntensity }
+    this.nsSignalMats = [];
+    this.ewSignalMats = [];
+    this.interactMeshes = new Map();
+    this.koiEntries = [];
+    this.waterNormalMap = null;
+    this.playgroundAnimations = [];
+    this.lanternEntries = [];
+    this.treeCanopies = [];
+    this.trainCars = [];
+    this.petals = [];
+    this.petalInstanced = null;
+    this.walkRing = null;
+
+    this.buildStaticWorld();
   }
 
-  function getGroundHeight(x, y) {
-    // Roads are sunken at 0.0; city block sidewalks/alleys/parks sit at 2.5
-    for (const st of STREETS) {
-      if (x >= st.x && x <= st.x + st.w && y >= st.y && y <= st.y + st.h) return 0.0;
-    }
-    for (const st of CONNECTOR_STREETS) {
-      if (x >= st.x && x <= st.x + st.w && y >= st.y && y <= st.y + st.h) return 0.0;
-    }
-    if (x >= 24 && x <= WORLD_WIDTH - 24 && y >= 24 && y <= WORLD_HEIGHT - 24) return 2.5;
-    return 0.0;
+  addBox(parent, x, y, z, sx, sy, sz, mat, castShadow = true, receiveShadow = true) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = receiveShadow;
+    parent.add(mesh);
+    return mesh;
   }
 
-  function drawRoundedRect2D(ctx, x, y, w, h, r) {
-    const radius = Math.min(r, w / 2, h / 2);
-    ctx.beginPath();
-    ctx.moveTo(x + radius, y);
-    ctx.lineTo(x + w - radius, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
-    ctx.lineTo(x + w, y + h - radius);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
-    ctx.lineTo(x + radius, y + h);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
-    ctx.lineTo(x, y + radius);
-    ctx.quadraticCurveTo(x, y, x + radius, y);
-    ctx.closePath();
-  }
+  buildStaticWorld() {
+    const root = this.engine.worldRoot;
+    const theme = getThemeEnv('night');
 
-  function getSignTexture(gl3d, b) {
-    let cache = signTextureMap.get(gl3d.gl);
-    if (!cache) {
-      cache = new Map();
-      signTextureMap.set(gl3d.gl, cache);
-    }
-    if (cache.has(b.id)) return cache.get(b.id);
+    // 1. PBR Asphalt & City Blocks
+    const asphaltMat = getEnvGroundPBR('asphalt', theme.asphalt, 0.55, 0.08);
+    this.themeTargets.push({ mat: asphaltMat, key: 'asphalt' });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(WORLD_WIDTH + 3600, WORLD_HEIGHT + 3600), asphaltMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(WORLD_WIDTH / 2, -0.05, WORLD_HEIGHT / 2);
+    ground.receiveShadow = true;
+    root.add(ground);
 
-    const c = document.createElement('canvas');
-    c.width = 512;
-    c.height = 128;
-    const ctx = c.getContext('2d');
+    const sidewalkMat = getEnvGroundPBR('sidewalk', theme.sidewalk, 0.80, 0.04);
+    const curbMat = getEnvGroundPBR('sidewalk', theme.curb, 0.78, 0.05);
+    const alleyMat = getEnvGroundPBR('alley', theme.alleyStone, 0.72, 0.05);
+    const grassMat = getEnvGroundPBR('grass', theme.parkGrass, 0.92, 0.0);
+    const parkPathMat = getEnvGroundPBR('sidewalk', theme.parkPath, 0.85, 0.02);
 
-    ctx.fillStyle = '#090f22';
-    drawRoundedRect2D(ctx, 4, 4, 504, 120, 20);
-    ctx.fill();
-
-    ctx.lineWidth = 8;
-    ctx.strokeStyle = b.accent || '#38bdf8';
-    ctx.stroke();
-
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 46px "Segoe UI", "Yu Gothic", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(b.jp, 256, 48);
-
-    ctx.fillStyle = '#cbd5e1';
-    ctx.font = 'bold 24px "Segoe UI", sans-serif';
-    ctx.fillText(b.label.toUpperCase(), 256, 94);
-
-    const tex = gl3d.createTextureFromCanvas(c, true);
-    cache.set(b.id, tex);
-    return tex;
-  }
-
-  function drawSlab(gl3d, x, y, w, h, height, color, curbColor) {
-    const cx = x + w / 2;
-    const cz = y + h / 2;
-    if (curbColor) {
-      gl3d.drawMesh('box', {
-        x: cx, y: height * 0.5, z: cz,
-        sx: w + 4, sy: height, sz: h + 4,
-        color: curbColor, spec: 0.06
-      });
-    }
-    gl3d.drawMesh('box', {
-      x: cx, y: height * 0.5 + 0.08, z: cz,
-      sx: w, sy: height, sz: h,
-      color, spec: 0.08
-    });
-  }
-
-  // Precomputed expansion sidewalk blocks (between the 20 streets)
-  const BLOCK_X_RANGES = [
-    [24, 1040],
-    [1150, 2220],
-    [2300, 2620],
-    [2700, 3020],
-    [3100, 3420],
-    [3546, 3860],
-    [3940, 4260],
-    [4340, 4660],
-    [4740, 5060],
-    [5140, 5460]
-  ];
-  const BLOCK_Y_RANGES = [
-    [24, 665],
-    [795, 1480],
-    [1560, 1840],
-    [1920, 2200],
-    [2326, 2600],
-    [2680, 2960],
-    [3040, 3320],
-    [3400, 3680],
-    [3806, 4060],
-    [4140, 4420]
-  ];
-
-  function inCullWindow(x, z, w, h, camX, camZ, padX = 1650, padZ = 1450) {
-    return (
-      x + w >= camX - padX &&
-      x <= camX + padX &&
-      z + h >= camZ - padZ &&
-      z <= camZ + padZ
+    this.themeTargets.push(
+      { mat: sidewalkMat, key: 'sidewalk' },
+      { mat: curbMat, key: 'curb' },
+      { mat: alleyMat, key: 'alleyStone' },
+      { mat: grassMat, key: 'parkGrass' },
+      { mat: parkPathMat, key: 'parkPath' }
     );
-  }
 
-  function drawGround(gl3d, timeSec, themeName, camX = 580, camZ = 540) {
-    const theme = getThemeEnv(themeName);
-    const isNight = themeName === 'night';
-
-    // Distant outer city floor so horizon looks seamless
-    gl3d.drawMesh('plane', {
-      x: WORLD_WIDTH / 2, y: -0.4, z: WORLD_HEIGHT / 2,
-      sx: WORLD_WIDTH + 3600, sy: 1, sz: WORLD_HEIGHT + 3600,
-      color: theme.asphalt, spec: 0.04
-    });
-
-    // Main city asphalt ground
-    gl3d.drawMesh('plane', {
-      x: WORLD_WIDTH / 2, y: 0, z: WORLD_HEIGHT / 2,
-      sx: WORLD_WIDTH, sy: 1, sz: WORLD_HEIGHT,
-      color: theme.asphalt, spec: isNight ? 0.32 : 0.08
-    });
+    const addSlab = (x, y, w, h, height, mat, withCurb) => {
+      const cx = x + w / 2;
+      const cz = y + h / 2;
+      if (withCurb) {
+        this.addBox(root, cx, height * 0.5, cz, w + 4, height, h + 4, curbMat, false, true);
+      }
+      this.addBox(root, cx, height * 0.5 + 0.08, cz, w, height, h, mat, false, true);
+    };
 
     // Core 4 district slabs
-    if (inCullWindow(24, 24, 1016, 336, camX, camZ)) {
-      drawSlab(gl3d, 24, 24, 1016, 336, 2.5, theme.sidewalk, theme.curb); // Station block
-    }
-    if (inCullWindow(1150, 30, 1070, 635, camX, camZ)) {
-      drawSlab(gl3d, 1150, 30, 1070, 635, 2.5, theme.alleyStone, theme.curb); // Omoide Yokocho
-    }
-    if (inCullWindow(35, 795, 1005, 685, camX, camZ)) {
-      drawSlab(gl3d, 35, 795, 1005, 685, 2.5, theme.parkGrass, theme.curb); // Sakura Park
-    }
-    if (inCullWindow(1150, 795, 1070, 685, camX, camZ)) {
-      drawSlab(gl3d, 1150, 795, 1070, 685, 2.5, theme.sidewalk, theme.curb); // Arcade Plaza
-    }
+    addSlab(24, 24, 1016, 336, 2.5, sidewalkMat, true);
+    addSlab(1150, 30, 1070, 635, 2.5, alleyMat, true);
+    addSlab(35, 795, 1005, 685, 2.5, grassMat, true);
+    addSlab(1150, 795, 1070, 685, 2.5, sidewalkMat, true);
 
-    // Expanded 3D city sidewalk blocks (culled to camera window)
+    // Expanded blocks
     for (let r = 0; r < BLOCK_Y_RANGES.length; r++) {
       const [by, by2] = BLOCK_Y_RANGES[r];
       for (let c = 0; c < BLOCK_X_RANGES.length; c++) {
-        // Core 2x2 already drawn with custom district terrain above
         if (r < 2 && c < 2) continue;
         const [bx, bx2] = BLOCK_X_RANGES[c];
-        const bw = bx2 - bx;
-        const bh = by2 - by;
-        if (!inCullWindow(bx, by, bw, bh, camX, camZ)) continue;
-        const blockColor = (r + c) % 4 === 0 ? theme.alleyStone : theme.sidewalk;
-        drawSlab(gl3d, bx, by, bw, bh, 2.5, blockColor, theme.curb);
-      }
-    }
-
-    // Stone tile grid accents in Yokocho alley
-    if (inCullWindow(1150, 30, 1015, 635, camX, camZ)) {
-      for (let gx = 1185; gx < 2140; gx += 96) {
-        gl3d.drawMesh('plane', {
-          x: gx, y: 2.66, z: 348,
-          sx: 1.5, sy: 1, sz: 620,
-          color: '#ffffff', alpha: 0.05, spec: 0.02
-        });
-      }
-      for (let gz = 65; gz < 650; gz += 96) {
-        gl3d.drawMesh('plane', {
-          x: 1658, y: 2.66, z: gz,
-          sx: 990, sy: 1, sz: 1.5,
-          color: '#ffffff', alpha: 0.05, spec: 0.02
-        });
+        addSlab(bx, by, bx2 - bx, by2 - by, 2.5, (r + c) % 4 === 0 ? alleyMat : sidewalkMat, true);
       }
     }
 
     // Sakura Park stone walkways & stepping stones
-    if (inCullWindow(280, 795, 760, 620, camX, camZ)) {
-      drawSlab(gl3d, 280, 795, 100, 585, 2.9, theme.parkPath, null);
-      drawSlab(gl3d, 290, 1130, 730, 68, 2.9, theme.parkPath, null);
-      for (let i = 0; i < 6; i++) {
-        gl3d.drawMesh('cylinder', {
-          x: 570 + i * 70, y: 1.9, z: 965 + Math.sin(i) * 8,
-          sx: 34, sy: 2.6, sz: 22,
-          color: theme.parkPath, spec: 0.06
-        });
-      }
+    addSlab(280, 795, 100, 585, 2.9, parkPathMat, false);
+    addSlab(290, 1130, 730, 68, 2.9, parkPathMat, false);
+    for (let i = 0; i < 6; i++) {
+      const stone = new THREE.Mesh(new THREE.CylinderGeometry(16, 17, 2.6, 14), parkPathMat);
+      stone.position.set(570 + i * 70, 1.9, 965 + Math.sin(i) * 8);
+      stone.receiveShadow = true;
+      root.add(stone);
     }
 
-    // Draw lane lines & streetlamps for all 20 streets inside camera window
-    const minVisX = Math.max(40, Math.floor((camX - 1500) / 48) * 48);
-    const maxVisX = Math.min(WORLD_WIDTH - 40, camX + 1500);
-    const minVisZ = Math.max(40, Math.floor((camZ - 1300) / 48) * 48);
-    const maxVisZ = Math.min(WORLD_HEIGHT - 40, camZ + 1300);
+    // 2. Lane lines & double gold medians along all 20 streets
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.55, metalness: 0.1 });
+    const lineMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.6 });
+    const zebraMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.58 });
+    this.themeTargets.push({ mat: lineMat, key: 'roadLine' });
+
+    const laneDashGeoH = new THREE.PlaneGeometry(24, 3.5);
+    const laneDashGeoV = new THREE.PlaneGeometry(3.5, 24);
+    const dashTransforms = [];
 
     for (const st of STREETS) {
       if (st.orient === 'h') {
         const cy = st.y + st.h / 2;
-        if (cy < camZ - 1450 || cy > camZ + 1450) continue;
         if (st.isMain) {
-          // Double golden boulevard median lines on Main Streets
-          gl3d.drawMesh('plane', {
-            x: (minVisX + maxVisX) / 2, y: 0.22, z: cy - 3.5,
-            sx: Math.max(10, maxVisX - minVisX), sy: 1, sz: 2.5,
-            color: '#facc15', alpha: 0.72, spec: 0.05
-          });
-          gl3d.drawMesh('plane', {
-            x: (minVisX + maxVisX) / 2, y: 0.22, z: cy + 3.5,
-            sx: Math.max(10, maxVisX - minVisX), sy: 1, sz: 2.5,
-            color: '#facc15', alpha: 0.72, spec: 0.05
-          });
+          for (const off of [-3.5, 3.5]) {
+            const med = new THREE.Mesh(new THREE.PlaneGeometry(st.w - 40, 2.5), goldMat);
+            med.rotation.x = -Math.PI / 2;
+            med.position.set(st.x + st.w / 2, 0.14, cy + off);
+            med.receiveShadow = true;
+            root.add(med);
+          }
         }
-        for (let lx = minVisX; lx < maxVisX; lx += 48) {
-          gl3d.drawMesh('plane', {
-            x: lx, y: 0.22, z: st.isMain ? cy - 34 : cy,
-            sx: 24, sy: 1, sz: 3.5,
-            color: theme.roadLine, alpha: 0.52, spec: 0.05
-          });
+        for (let lx = 60; lx < WORLD_WIDTH - 60; lx += 56) {
           if (st.isMain) {
-            gl3d.drawMesh('plane', {
-              x: lx, y: 0.22, z: cy + 34,
-              sx: 24, sy: 1, sz: 3.5,
-              color: theme.roadLine, alpha: 0.52, spec: 0.05
-            });
+            dashTransforms.push({ x: lx, z: cy - 34, horiz: true });
+            dashTransforms.push({ x: lx, z: cy + 34, horiz: true });
+          } else {
+            dashTransforms.push({ x: lx, z: cy, horiz: true });
           }
         }
       } else {
         const cx = st.x + st.w / 2;
-        if (cx < camX - 1650 || cx > camX + 1650) continue;
         if (st.isMain) {
-          gl3d.drawMesh('plane', {
-            x: cx - 3.5, y: 0.22, z: (minVisZ + maxVisZ) / 2,
-            sx: 2.5, sy: 1, sz: Math.max(10, maxVisZ - minVisZ),
-            color: '#facc15', alpha: 0.72, spec: 0.05
-          });
-          gl3d.drawMesh('plane', {
-            x: cx + 3.5, y: 0.22, z: (minVisZ + maxVisZ) / 2,
-            sx: 2.5, sy: 1, sz: Math.max(10, maxVisZ - minVisZ),
-            color: '#facc15', alpha: 0.72, spec: 0.05
-          });
+          for (const off of [-3.5, 3.5]) {
+            const med = new THREE.Mesh(new THREE.PlaneGeometry(2.5, st.h - 40), goldMat);
+            med.rotation.x = -Math.PI / 2;
+            med.position.set(cx + off, 0.14, st.y + st.h / 2);
+            med.receiveShadow = true;
+            root.add(med);
+          }
         }
-        for (let lz = minVisZ; lz < maxVisZ; lz += 48) {
-          gl3d.drawMesh('plane', {
-            x: cx, y: 0.22, z: lz,
-            sx: 3.5, sy: 1, sz: 24,
-            color: theme.roadLine, alpha: 0.52, spec: 0.05
-          });
+        for (let lz = 60; lz < WORLD_HEIGHT - 60; lz += 56) {
+          dashTransforms.push({ x: cx, z: lz, horiz: false });
         }
       }
     }
 
-    // Shibuya Scramble Crosswalks
-    if (inCullWindow(480, 665, 680, 130, camX, camZ)) {
-      drawCrosswalk3D(gl3d, 545, 672, 160, 116, 'horizontal');
-      drawCrosswalk3D(gl3d, 485, 672, 48, 116, 'vertical');
-      drawCrosswalk3D(gl3d, 725, 672, 48, 116, 'vertical');
-      drawCrosswalk3D(gl3d, 1046, 672, 98, 116, 'horizontal');
+    // Batch lane dashes via InstancedMesh for 1 draw call
+    const hDashes = dashTransforms.filter((d) => d.horiz);
+    const vDashes = dashTransforms.filter((d) => !d.horiz);
+    const mat4Tmp = new THREE.Matrix4();
+    const qRotX = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+    const sOne = new THREE.Vector3(1, 1, 1);
+
+    if (hDashes.length) {
+      const im = new THREE.InstancedMesh(laneDashGeoH, lineMat, hDashes.length);
+      im.receiveShadow = true;
+      hDashes.forEach((d, i) => {
+        mat4Tmp.compose(new THREE.Vector3(d.x, 0.12, d.z), qRotX, sOne);
+        im.setMatrixAt(i, mat4Tmp);
+      });
+      root.add(im);
+    }
+    if (vDashes.length) {
+      const im = new THREE.InstancedMesh(laneDashGeoV, lineMat, vDashes.length);
+      im.receiveShadow = true;
+      vDashes.forEach((d, i) => {
+        mat4Tmp.compose(new THREE.Vector3(d.x, 0.12, d.z), qRotX, sOne);
+        im.setMatrixAt(i, mat4Tmp);
+      });
+      root.add(im);
     }
 
-    // 3D Traffic signals & crosswalks at Main Street intersections
-    const traffic = root.WorldData.getTrafficState(Date.now());
-    const sigColor = (s) => (s === 'green' ? '#22c55e' : s === 'yellow' ? '#facc15' : '#ef4444');
-    const nsCol = sigColor(traffic.ns);
-    const ewCol = sigColor(traffic.ew);
-    const stripGlow = 0.45 + 0.55 * theme.glowAlpha;
+    // Crosswalks & Traffic Signals
+    const addCrosswalk = (x, y, w, h, orient) => {
+      if (orient === 'horizontal') {
+        for (let sy = y + 8; sy < y + h - 8; sy += 20) {
+          const m = new THREE.Mesh(new THREE.PlaneGeometry(w, 10), zebraMat);
+          m.rotation.x = -Math.PI / 2;
+          m.position.set(x + w / 2, 0.16, sy + 5);
+          m.receiveShadow = true;
+          root.add(m);
+        }
+      } else {
+        for (let sx = x + 6; sx < x + w - 6; sx += 16) {
+          const m = new THREE.Mesh(new THREE.PlaneGeometry(8, h), zebraMat);
+          m.rotation.x = -Math.PI / 2;
+          m.position.set(sx + 4, 0.16, y + h / 2);
+          m.receiveShadow = true;
+          root.add(m);
+        }
+      }
+    };
 
-    if (inCullWindow(480, 640, 300, 200, camX, camZ)) {
-      drawTrafficSignal3D(gl3d, 520, 650, nsCol, theme.glowAlpha);
-      drawTrafficSignal3D(gl3d, 730, 650, ewCol, theme.glowAlpha);
-      drawTrafficSignal3D(gl3d, 520, 800, ewCol, theme.glowAlpha);
-      drawTrafficSignal3D(gl3d, 730, 800, nsCol, theme.glowAlpha);
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.6 });
+    const addSignal = (x, z, list) => {
+      const base = getGroundHeight(x, z);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 2.5, 52, 8), poleMat);
+      pole.position.set(x, base + 26, z);
+      pole.castShadow = true;
+      root.add(pole);
+      this.addBox(root, x, base + 52, z, 12, 22, 12, poleMat, true, true);
+      const bulbMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 1.4 });
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(4.2, 10, 8), bulbMat);
+      bulb.position.set(x, base + 52, z + 5.5);
+      root.add(bulb);
+      list.push(bulbMat);
+    };
 
-      gl3d.drawMesh('box', { x: 625, y: 0.45, z: 668, sx: 158, sy: 0.6, sz: 4, color: nsCol, emissive: nsCol, emissiveIntensity: stripGlow });
-      gl3d.drawMesh('box', { x: 625, y: 0.45, z: 792, sx: 158, sy: 0.6, sz: 4, color: nsCol, emissive: nsCol, emissiveIntensity: stripGlow });
-      gl3d.drawMesh('box', { x: 536, y: 0.45, z: 730, sx: 4, sy: 0.6, sz: 112, color: ewCol, emissive: ewCol, emissiveIntensity: stripGlow });
-      gl3d.drawMesh('box', { x: 722, y: 0.45, z: 730, sx: 4, sy: 0.6, sz: 112, color: ewCol, emissive: ewCol, emissiveIntensity: stripGlow });
-    }
+    addCrosswalk(545, 672, 160, 116, 'horizontal');
+    addCrosswalk(485, 672, 48, 116, 'vertical');
+    addCrosswalk(725, 672, 48, 116, 'vertical');
+    addCrosswalk(1046, 672, 98, 116, 'horizontal');
 
-    // Crosswalks & traffic lights where Horizontal Main Streets meet Vertical Main Streets
+    addSignal(520, 650, this.nsSignalMats);
+    addSignal(730, 650, this.ewSignalMats);
+    addSignal(520, 800, this.ewSignalMats);
+    addSignal(730, 800, this.nsSignalMats);
+
     for (const hSt of STREETS) {
       if (hSt.orient !== 'h' || !hSt.isMain) continue;
       for (const vSt of STREETS) {
         if (vSt.orient !== 'v' || !vSt.isMain) continue;
-        if (!inCullWindow(vSt.x - 60, hSt.y - 30, vSt.w + 120, hSt.h + 60, camX, camZ)) continue;
         if (!(hSt.id === 'h_main_1' && vSt.id === 'v_main_1')) {
-          drawCrosswalk3D(gl3d, vSt.x + 6, hSt.y + 7, vSt.w - 12, hSt.h - 14, 'horizontal');
+          addCrosswalk(vSt.x + 6, hSt.y + 7, vSt.w - 12, hSt.h - 14, 'horizontal');
         }
-        drawCrosswalk3D(gl3d, vSt.x - 46, hSt.y + 7, 42, hSt.h - 14, 'vertical');
-        drawCrosswalk3D(gl3d, vSt.x + vSt.w + 4, hSt.y + 7, 42, hSt.h - 14, 'vertical');
-
-        drawTrafficSignal3D(gl3d, vSt.x - 10, hSt.y - 10, nsCol, theme.glowAlpha);
-        drawTrafficSignal3D(gl3d, vSt.x + vSt.w + 10, hSt.y + hSt.h + 10, ewCol, theme.glowAlpha);
-
-        gl3d.drawMesh('box', { x: vSt.x + vSt.w / 2, y: 0.45, z: hSt.y + 3, sx: vSt.w - 12, sy: 0.6, sz: 4, color: nsCol, emissive: nsCol, emissiveIntensity: stripGlow });
-        gl3d.drawMesh('box', { x: vSt.x + vSt.w / 2, y: 0.45, z: hSt.y + hSt.h - 3, sx: vSt.w - 12, sy: 0.6, sz: 4, color: nsCol, emissive: nsCol, emissiveIntensity: stripGlow });
+        addCrosswalk(vSt.x - 46, hSt.y + 7, 42, hSt.h - 14, 'vertical');
+        addCrosswalk(vSt.x + vSt.w + 4, hSt.y + 7, 42, hSt.h - 14, 'vertical');
+        addSignal(vSt.x - 10, hSt.y - 10, this.nsSignalMats);
+        addSignal(vSt.x + vSt.w + 10, hSt.y + hSt.h + 10, this.ewSignalMats);
       }
     }
 
-    // 3D Streetlamps along Horizontal Main Streets inside camera window
+    // Streetlamps along Main Streets
+    const lampBulbMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfde047, emissiveIntensity: 1.4 });
+    this.glowMaterials.push({ mat: lampBulbMat, base: 1.4, minDay: 0.25 });
     for (const hSt of STREETS) {
       if (hSt.orient !== 'h' || !hSt.isMain) continue;
-      if (hSt.y < camZ - 1450 || hSt.y > camZ + 1450) continue;
-      const startLampX = Math.max(240, Math.floor((camX - 1500) / 520) * 520 + 240);
-      for (let lx = startLampX; lx < Math.min(WORLD_WIDTH - 120, camX + 1500); lx += 520) {
-        drawStreetLamp3D(gl3d, lx, hSt.y - 10, theme.glowAlpha);
-        drawStreetLamp3D(gl3d, lx, hSt.y + hSt.h + 10, theme.glowAlpha);
+      for (let lx = 240; lx < WORLD_WIDTH - 120; lx += 520) {
+        for (const lz of [hSt.y - 10, hSt.y + hSt.h + 10]) {
+          const base = getGroundHeight(lx, lz);
+          const armDir = lz < 730 ? 1 : -1;
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.2, 68, 8), poleMat);
+          post.position.set(lx, base + 34, lz);
+          post.castShadow = true;
+          root.add(post);
+          this.addBox(root, lx, base + 67, lz + armDir * 9, 3.5, 3.5, 18, poleMat, true, false);
+          const bulb = new THREE.Mesh(new THREE.SphereGeometry(5, 10, 8), lampBulbMat);
+          bulb.scale.set(1.2, 0.5, 1.2);
+          bulb.position.set(lx, base + 64, lz + armDir * 16);
+          root.add(bulb);
+        }
       }
     }
 
-    // Wet street neon reflection pools at night
-    if (isNight && inCullWindow(450, 580, 400, 300, camX, camZ)) {
-      gl3d.drawMesh('sphere', {
-        x: 625, y: 0.14, z: 730,
-        sx: 320, sy: 0.1, sz: 220,
-        color: '#38bdf8', emissive: '#38bdf8', emissiveIntensity: 0.25,
-        alpha: 0.11, noDepthWrite: true
-      });
-      gl3d.drawMesh('sphere', {
-        x: 655, y: 0.16, z: 720,
-        sx: 220, sy: 0.1, sz: 150,
-        color: '#f472b6', emissive: '#f472b6', emissiveIntensity: 0.25,
-        alpha: 0.09, noDepthWrite: true
-      });
-    }
+    // 3. 112 Buildings with PBR Concrete / Wood / Kawara Roofs / Shop Interiors & Reflection Glass
+    this.buildAllBuildings(root);
+
+    // 4. Vermilion Torii Gate, 4 Playgrounds, 14 Interactables, Trees, Lanterns, Overpass
+    this.buildToriiGate(root);
+    this.buildPlaygrounds(root);
+    this.buildInteractables(root);
+    this.buildTrees(root);
+    this.buildOverheadLanterns(root);
+    this.buildTrainOverpass(root);
+
+    // 5. Drifting Sakura Petals InstancedMesh + Walk Target Ring
+    this.buildPetalsAndWalkRing();
   }
 
-  function drawCrosswalk3D(gl3d, x, y, w, h, orient) {
-    if (orient === 'horizontal') {
-      for (let sy = y + 8; sy < y + h - 8; sy += 20) {
-        gl3d.drawMesh('plane', {
-          x: x + w / 2, y: 0.26, z: sy + 5,
-          sx: w, sy: 1, sz: 10,
-          color: '#f1f5f9', alpha: 0.72, spec: 0.08
-        });
-      }
-    } else {
-      for (let sx = x + 6; sx < x + w - 6; sx += 16) {
-        gl3d.drawMesh('plane', {
-          x: sx + 4, y: 0.26, z: y + h / 2,
-          sx: 8, sy: 1, sz: h,
-          color: '#f1f5f9', alpha: 0.72, spec: 0.08
-        });
-      }
-    }
-  }
-
-  function drawTrafficSignal3D(gl3d, x, z, color, glowAlpha) {
-    const base = getGroundHeight(x, z);
-    // Pole
-    gl3d.drawMesh('cylinder', {
-      x, y: base + 26, z,
-      sx: 5, sy: 52, sz: 5,
-      color: '#1e293b', spec: 0.35
-    });
-    // Signal housing
-    gl3d.drawMesh('box', {
-      x, y: base + 52, z,
-      sx: 12, sy: 22, sz: 12,
-      color: '#0f172a', spec: 0.25
-    });
-    // Glowing signal bulb
-    gl3d.drawMesh('sphere', {
-      x, y: base + 52, z: z + 5,
-      sx: 8, sy: 8, sz: 6,
-      color, emissive: color, emissiveIntensity: 0.7 + 0.6 * glowAlpha
-    });
-  }
-
-  function drawStreetLamp3D(gl3d, x, z, glowAlpha) {
-    const base = getGroundHeight(x, z);
-    gl3d.drawMesh('cylinder', {
-      x, y: base + 34, z,
-      sx: 4, sy: 68, sz: 4,
-      color: '#334155', spec: 0.4
-    });
-    const armDir = z < 730 ? 1 : -1;
-    gl3d.drawMesh('box', {
-      x, y: base + 67, z: z + armDir * 9,
-      sx: 3.5, sy: 3.5, sz: 18,
-      color: '#334155', spec: 0.4
-    });
-    gl3d.drawMesh('sphere', {
-      x, y: base + 64, z: z + armDir * 16,
-      sx: 10, sy: 5, sz: 10,
-      color: '#fef08a', emissive: '#fde047', emissiveIntensity: 0.5 + 0.8 * glowAlpha
-    });
-  }
-
-  function drawBuilding(gl3d, b, timeSec, themeName) {
-    if (b.type === 'pond') {
-      drawKoiPond3D(gl3d, b, timeSec, themeName);
-      return;
-    }
-
-    const theme = getThemeEnv(themeName);
-    const glow = theme.glowAlpha;
-    const base = 2.5;
-    const cx = b.x + b.w / 2;
-    const cz = b.y + b.h / 2;
+  buildAllBuildings(root) {
+    const woodSet = getCityPBRSet('wood');
+    const concSet = getCityPBRSet('concrete');
+    const kawaraSet = getCityPBRSet('kawara');
+    const waterSet = getCityPBRSet('water');
+    this.waterNormalMap = waterSet.normalMap;
 
     const heights = {
-      station: 112,
-      tower: 188,
-      izakaya: 88,
-      karaoke: 158,
-      stall: 58,
-      machiya: 84,
-      shrine: 92,
-      konbini: 76,
-      arcade: 152,
-      bookstore: 112,
-      vegetable: 72,
-      hotel: 186,
-      school: 124,
-      market: 64
+      station: 112, tower: 188, izakaya: 88, karaoke: 158, stall: 58,
+      machiya: 84, shrine: 92, konbini: 76, arcade: 152, bookstore: 112,
+      vegetable: 72, hotel: 186, school: 124, market: 64
     };
     const wallColors = {
-      station: '#1e293b',
-      tower: '#1e1b4b',
-      izakaya: '#2d1c1b',
-      karaoke: '#1f1235',
-      stall: '#3b2314',
-      machiya: '#1c2a24',
-      shrine: '#fef2f2',
-      konbini: '#e2e8f0',
-      arcade: '#18102b',
-      bookstore: '#2c221b',
-      vegetable: '#263829',
-      hotel: '#1e293b',
-      school: '#e2e8f0',
-      market: '#33241c'
+      station: '#253147', tower: '#232056', izakaya: '#3a2520', karaoke: '#261742',
+      stall: '#4b2d1b', machiya: '#24352e', shrine: '#fef2f2', konbini: '#e2e8f0',
+      arcade: '#1f1636', bookstore: '#382c23', vegetable: '#2c4130', hotel: '#273549',
+      school: '#e2e8f0', market: '#3f2e24'
     };
     const roofColors = {
-      station: '#334155',
-      tower: '#312e81',
-      izakaya: '#4a212e',
-      karaoke: '#3b0764',
-      stall: '#7c2d12',
-      machiya: '#1b4332',
-      shrine: '#7f1d1d',
-      konbini: '#0e7490',
-      arcade: '#4c1d95',
-      bookstore: '#453220',
-      vegetable: '#166534',
-      hotel: '#b45309',
-      school: '#0369a1',
-      market: '#991b1b'
+      station: '#3b4a63', tower: '#3730a3', izakaya: '#4a212e', karaoke: '#4c1d95',
+      stall: '#9a3412', machiya: '#1e4635', shrine: '#991b1b', konbini: '#0e7490',
+      arcade: '#5b21b6', bookstore: '#4f3a26', vegetable: '#166534', hotel: '#b45309',
+      school: '#0284c7', market: '#991b1b'
     };
 
-    const bh = heights[b.type] || 100;
-    const wallCol = wallColors[b.type] || '#1e293b';
-    const roofCol = roofColors[b.type] || '#334155';
-
-    // Stone / concrete plinth
-    gl3d.drawMesh('box', {
-      x: cx, y: base + 3, z: cz,
-      sx: b.w + 8, sy: 6, sz: b.h + 8,
-      color: '#1e293b', spec: 0.1
+    const plinthMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85, metalness: 0.1 });
+    const eaveMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.72, metalness: 0.15 });
+    const glassReflectiveMat = new THREE.MeshPhysicalMaterial({
+      color: 0x93c5fd,
+      roughness: 0.08,
+      metalness: 0.2,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.06,
+      transparent: true,
+      opacity: 0.42
     });
+    glassReflectiveMat.userData = { baseTransparent: true, baseOpacity: 0.42, baseDepthWrite: true };
 
-    if (b.type === 'shrine') {
-      drawShrineBuilding3D(gl3d, b, base, bh, wallCol, roofCol, glow);
-    } else if (b.type === 'stall') {
-      drawYataiStall3D(gl3d, b, base, bh, timeSec, glow);
-    } else {
-      // Main building body
-      gl3d.drawMesh('box', {
-        x: cx, y: base + 6 + bh / 2, z: cz,
-        sx: b.w, sy: bh, sz: b.h,
-        color: wallCol, spec: b.type === 'tower' || b.type === 'station' ? 0.35 : 0.12
+    for (const b of BUILDINGS) {
+      if (b.type === 'pond') {
+        this.buildKoiPond(root, b);
+        continue;
+      }
+
+      const bGroup = new THREE.Group();
+      const occludeMats = [];
+      const base = 2.5;
+      const cx = b.x + b.w / 2;
+      const cz = b.y + b.h / 2;
+      const bh = heights[b.type] || 100;
+      const isWood = b.type === 'izakaya' || b.type === 'machiya' || b.type === 'bookstore' || b.type === 'vegetable' || b.type === 'market' || b.type === 'stall';
+      const pbrSet = isWood ? woodSet : concSet;
+
+      const wallMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(wallColors[b.type] || '#1e293b'),
+        map: pbrSet.map,
+        normalMap: pbrSet.normalMap,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        roughnessMap: pbrSet.roughnessMap,
+        roughness: isWood ? 0.78 : 0.62,
+        metalness: isWood ? 0.04 : 0.14
       });
+      wallMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+      occludeMats.push(wallMat);
 
-      // Roof architectural style
+      const roofMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(roofColors[b.type] || '#334155'),
+        map: isWood ? kawaraSet.map : null,
+        normalMap: isWood ? kawaraSet.normalMap : null,
+        roughness: isWood ? 0.55 : 0.42,
+        metalness: isWood ? 0.1 : 0.25
+      });
+      roofMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+      occludeMats.push(roofMat);
+
+      // Plinth
+      this.addBox(bGroup, cx, base + 3, cz, b.w + 8, 6, b.h + 8, plinthMat, false, true);
+
+      // Main Body
+      this.addBox(bGroup, cx, base + 6 + bh / 2, cz, b.w, bh, b.h, wallMat, true, true);
+
+      // Roof Architecture
       const roofY = base + 6 + bh;
-      if (
-        b.type === 'izakaya' ||
-        b.type === 'machiya' ||
-        b.type === 'bookstore' ||
-        b.type === 'vegetable' ||
-        b.type === 'market'
-      ) {
-        // Pitched Kawara Japanese roof + overhang eaves
-        gl3d.drawMesh('box', {
-          x: cx, y: roofY + 3, z: cz,
-          sx: b.w + 18, sy: 6, sz: b.h + 18,
-          color: '#0f172a', spec: 0.15
-        });
-        gl3d.drawMesh('gable', {
-          x: cx, y: roofY + 26, z: cz,
-          sx: b.w + 14, sy: 42, sz: b.h + 14,
-          color: roofCol, spec: 0.18
-        });
-        // Ridge beam
-        gl3d.drawMesh('box', {
-          x: cx, y: roofY + 48, z: cz,
-          sx: b.w + 18, sy: 6, sz: 8,
-          color: '#64748b', spec: 0.25
-        });
+      if (isWood || b.type === 'shrine') {
+        this.addBox(bGroup, cx, roofY + 3, cz, b.w + 18, 6, b.h + 18, eaveMat, true, true);
+        // Pitched gable prism via 4-sided cylinder rotated or scaled triangular prism
+        const gableGeo = new THREE.ConeGeometry(Math.max(b.w, b.h) * 0.72, b.type === 'stall' ? 28 : 42, 4);
+        const gable = new THREE.Mesh(gableGeo, roofMat);
+        gable.position.set(cx, roofY + (b.type === 'stall' ? 16 : 24), cz);
+        gable.rotation.y = Math.PI / 4;
+        gable.scale.set((b.w + 14) / Math.max(b.w, b.h), 1, (b.h + 14) / Math.max(b.w, b.h));
+        gable.castShadow = true;
+        bGroup.add(gable);
       } else {
-        // Modern flat roof parapet + rooftop AC / neon crown
-        gl3d.drawMesh('box', {
-          x: cx, y: roofY + 4, z: cz,
-          sx: b.w + 8, sy: 8, sz: b.h + 8,
-          color: roofCol, spec: 0.25
-        });
-        // Rooftop AC units / penthouse detail
-        gl3d.drawMesh('box', {
-          x: cx - b.w * 0.22, y: roofY + 14, z: cz - b.h * 0.15,
-          sx: 38, sy: 14, sz: 30,
-          color: '#475569', spec: 0.2
-        });
+        this.addBox(bGroup, cx, roofY + 4, cz, b.w + 8, 8, b.h + 8, roofMat, true, true);
         if (b.type === 'tower' || b.type === 'karaoke' || b.type === 'arcade' || b.type === 'hotel') {
-          gl3d.drawMesh('box', {
-            x: cx, y: roofY + 11, z: cz,
-            sx: b.w * 0.72, sy: 8, sz: b.h * 0.72,
-            color: b.accent, emissive: b.accent, emissiveIntensity: 0.35 + 0.5 * glow
+          const crownMat = new THREE.MeshStandardMaterial({
+            color: new THREE.Color(b.accent || '#38bdf8'),
+            emissive: new THREE.Color(b.accent || '#38bdf8'),
+            emissiveIntensity: 0.9,
+            roughness: 0.25
           });
+          crownMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+          occludeMats.push(crownMat);
+          this.glowMaterials.push({ mat: crownMat, base: 0.9, minDay: 0.15 });
+          this.addBox(bGroup, cx, roofY + 11, cz, b.w * 0.72, 6, b.h * 0.72, crownMat, false, false);
         }
-        // School rooftop clock tower
         if (b.type === 'school') {
-          gl3d.drawMesh('box', {
-            x: cx, y: roofY + 22, z: cz,
-            sx: 46, sy: 34, sz: 46,
-            color: '#f8fafc', spec: 0.15
-          });
-          gl3d.drawMesh('hip', {
-            x: cx, y: roofY + 46, z: cz,
-            sx: 56, sy: 18, sz: 56,
-            color: '#0284c7', spec: 0.25
-          });
-          gl3d.drawMesh('cylinder', {
-            x: cx, y: roofY + 24, z: cz + 23.5, rx: Math.PI / 2,
-            sx: 22, sy: 2, sz: 22,
-            color: '#fef08a', emissive: '#fde047', emissiveIntensity: 0.35 * glow
-          });
+          const towerWhite = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.55 });
+          this.addBox(bGroup, cx, roofY + 22, cz, 46, 34, 46, towerWhite, true, true);
+          const spire = new THREE.Mesh(new THREE.ConeGeometry(34, 22, 4), roofMat);
+          spire.position.set(cx, roofY + 48, cz);
+          spire.rotation.y = Math.PI / 4;
+          bGroup.add(spire);
+          const clockMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfde047, emissiveIntensity: 0.8 });
+          this.glowMaterials.push({ mat: clockMat, base: 0.8, minDay: 0.15 });
+          const clock = new THREE.Mesh(new THREE.CylinderGeometry(11, 11, 2, 16), clockMat);
+          clock.rotation.x = Math.PI / 2;
+          clock.position.set(cx, roofY + 24, cz + 23.5);
+          bGroup.add(clock);
         }
       }
 
-      // Multi-floor lit windows on front (+Z) and side faces
-      const winColor =
-        b.type === 'konbini'
-          ? '#bae6fd'
-          : b.type === 'arcade'
-          ? '#e879f9'
-          : b.type === 'station'
-          ? '#7dd3fc'
-          : '#fed7aa';
-
-      const floors = Math.max(1, Math.floor(bh / 46));
-      const winCols = Math.max(2, Math.floor((b.w - 36) / 56));
-      const winW = 34;
-      const gap = (b.w - 36 - winCols * winW) / Math.max(1, winCols - 1);
-
-      for (let f = 0; f < floors; f++) {
-        const wy = base + 24 + f * 44;
-        const wh = f === 0 ? 28 : 22;
-        for (let i = 0; i < winCols; i++) {
-          const wx = b.x + 18 + winW / 2 + i * (winW + gap);
-          gl3d.drawMesh('box', {
-            x: wx, y: wy, z: b.y + b.h + 0.6,
-            sx: winW, sy: wh, sz: 2,
-            color: winColor,
-            emissive: winColor,
-            emissiveIntensity: 0.45 + 0.55 * glow,
-            spec: 0.4
-          });
-        }
-      }
-
-      // Station glass canopy overhang
-      if (b.type === 'station') {
-        gl3d.drawMesh('box', {
-          x: cx, y: base + 42, z: b.y + b.h + 18,
-          sx: b.w * 0.78, sy: 4, sz: 34,
-          color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 0.25 * glow,
-          alpha: 0.85, spec: 0.6
-        });
-      }
-
-      // Konbini glowing cyan & pink fascia stripes
-      if (b.type === 'konbini') {
-        gl3d.drawMesh('box', {
-          x: cx, y: base + 48, z: b.y + b.h + 1.5,
-          sx: b.w + 2, sy: 7, sz: 3,
-          color: '#22d3ee', emissive: '#22d3ee', emissiveIntensity: 0.6 + 0.5 * glow
-        });
-        gl3d.drawMesh('box', {
-          x: cx, y: base + 41, z: b.y + b.h + 1.5,
-          sx: b.w + 2, sy: 5, sz: 3,
-          color: '#f472b6', emissive: '#f472b6', emissiveIntensity: 0.6 + 0.5 * glow
-        });
-      }
-
-      // Noren curtains on izakaya & machiya
-      if (b.type === 'izakaya' || b.type === 'machiya') {
-        const curtainCount = 4;
-        const cw = (b.w - 44) / curtainCount;
-        for (let i = 0; i < curtainCount; i++) {
-          gl3d.drawMesh('box', {
-            x: b.x + 22 + cw / 2 + i * cw, y: base + 34, z: b.y + b.h + 4,
-            sx: cw - 4, sy: 18, sz: 2.5,
-            color: i % 2 === 0 ? b.accent : '#f8fafc',
-            emissive: i % 2 === 0 ? b.accent : '#334155',
-            emissiveIntensity: 0.2 * glow
-          });
-        }
-      }
-
-      // Vertical neon blade sign on tall city buildings
-      if (b.type === 'tower' || b.type === 'karaoke' || b.type === 'arcade' || b.type === 'hotel') {
-        gl3d.drawMesh('box', {
-          x: b.x + b.w + 9, y: base + bh * 0.56, z: b.y + b.h - 24,
-          sx: 12, sy: bh * 0.62, sz: 18,
-          color: b.accent, emissive: b.accent, emissiveIntensity: 0.55 + 0.6 * glow
-        });
-      }
-
-      // Hotel golden entrance canopy
-      if (b.type === 'hotel') {
-        gl3d.drawMesh('box', {
-          x: cx, y: base + 34, z: b.y + b.h + 16,
-          sx: b.w * 0.54, sy: 5, sz: 30,
-          color: '#fbbf24', emissive: '#f59e0b', emissiveIntensity: 0.3 + 0.4 * glow, spec: 0.5
-        });
-      }
-
-      // Vegetable store awning & 3D produce crates filled with colorful vegetables
-      if (b.type === 'vegetable') {
-        gl3d.drawMesh('box', {
-          x: cx, y: base + 36, z: b.y + b.h + 9,
-          sx: b.w - 16, sy: 6, sz: 20,
-          color: '#16a34a', spec: 0.15
-        });
-        const produceColors = ['#ef4444', '#4ade80', '#f97316', '#a855f7'];
-        const crateCount = Math.min(4, Math.floor((b.w - 40) / 52));
-        for (let ci = 0; ci < crateCount; ci++) {
-          const crx = b.x + 38 + ci * ((b.w - 76) / Math.max(1, crateCount - 1));
-          gl3d.drawMesh('box', { x: crx, y: base + 9, z: b.y + b.h + 10, sx: 28, sy: 11, sz: 14, color: '#78350f' });
-          gl3d.drawMesh('sphere', { x: crx - 6, y: base + 16, z: b.y + b.h + 10, sx: 8, sy: 7, sz: 8, color: produceColors[ci % 4] });
-          gl3d.drawMesh('sphere', { x: crx + 5, y: base + 16, z: b.y + b.h + 10, sx: 8, sy: 7, sz: 8, color: produceColors[(ci + 1) % 4] });
-        }
-      }
-
-      // Grand Market Street open-air stalls: striped canopies & market tables on BOTH sides
-      if (b.type === 'market') {
-        const stripes = 6;
-        const sw = (b.w - 12) / stripes;
-        for (let si = 0; si < stripes; si++) {
-          const sCol = si % 2 === 0 ? b.accent : '#f8fafc';
-          // North awning facing Grand Market Street (h_st_2)
-          gl3d.drawMesh('box', {
-            x: b.x + 6 + sw / 2 + si * sw, y: base + 38, z: b.y - 10, rx: -0.25,
-            sx: sw - 1, sy: 4, sz: 22, color: sCol
-          });
-          // South awning
-          gl3d.drawMesh('box', {
-            x: b.x + 6 + sw / 2 + si * sw, y: base + 38, z: b.y + b.h + 10, rx: 0.25,
-            sx: sw - 1, sy: 4, sz: 22, color: sCol
-          });
-        }
-        // Market display tables with colorful goods along North street-front
-        for (let ti = 0; ti < 3; ti++) {
-          const tx = b.x + 48 + ti * ((b.w - 96) / 2);
-          gl3d.drawMesh('box', { x: tx, y: base + 11, z: b.y - 11, sx: 38, sy: 12, sz: 16, color: '#92400e' });
-          gl3d.drawMesh('sphere', { x: tx - 8, y: base + 19, z: b.y - 11, sx: 9, sy: 7, sz: 9, color: b.accent });
-          gl3d.drawMesh('sphere', { x: tx + 8, y: base + 19, z: b.y - 11, sx: 9, sy: 7, sz: 9, color: '#fde047' });
-        }
-      }
-    }
-
-    // Crisp 3D Neon Japanese Signboard on front facade
-    const signW = Math.min(b.w - 16, 196);
-    const signH = 44;
-    const signY = b.type === 'stall' ? base + 56 : base + Math.min(bh - 14, 72);
-    const signZ = b.y + b.h + 4.5;
-    const signTex = getSignTexture(gl3d, b);
-
-    // Sign backing frame
-    gl3d.drawMesh('box', {
-      x: cx, y: signY, z: signZ - 2.2,
-      sx: signW + 6, sy: signH + 6, sz: 4,
-      color: b.accent, emissive: b.accent, emissiveIntensity: 0.4 + 0.55 * glow
-    });
-    // Textured front face
-    gl3d.drawMesh('box', {
-      x: cx, y: signY, z: signZ,
-      sx: signW, sy: signH, sz: 1.5,
-      color: '#ffffff',
-      emissive: '#ffffff',
-      emissiveIntensity: 0.35 + 0.45 * glow,
-      texture: signTex
-    });
-
-    // Rising 3D steam puffs above Ramen Shop & Yakitori Stall
-    if (b.id === 'ramen_shop' || b.id === 'yakitori_stall') {
-      const steamBaseY = base + bh + 18;
-      for (let i = 0; i < 4; i++) {
-        const t = (timeSec * 0.52 + i * 0.25) % 1;
-        const sx = cx + Math.sin(timeSec * 2 + i * 1.7) * 16;
-        const sy = steamBaseY + t * 52;
-        const sz = b.y + b.h - 20 + Math.cos(timeSec * 1.5 + i) * 8;
-        const r = 9 + t * 14;
-        gl3d.drawMesh('sphere', {
-          x: sx, y: sy, z: sz,
-          sx: r, sy: r * 0.85, sz: r,
-          color: '#f8fafc', alpha: (1 - t) * 0.34,
-          noDepthWrite: true
-        });
-      }
-    }
-  }
-
-  function drawShrineBuilding3D(gl3d, b, base, bh, wallCol, roofCol, glow) {
-    const cx = b.x + b.w / 2;
-    const cz = b.y + b.h / 2;
-    // Stepped stone foundation
-    gl3d.drawMesh('box', {
-      x: cx, y: base + 8, z: cz + 6,
-      sx: b.w + 18, sy: 10, sz: b.h + 22,
-      color: '#475569', spec: 0.1
-    });
-    // Main sanctuary hall
-    gl3d.drawMesh('box', {
-      x: cx, y: base + 12 + (bh - 20) / 2, z: cz - 6,
-      sx: b.w - 18, sy: bh - 20, sz: b.h - 26,
-      color: wallCol, spec: 0.1
-    });
-    // Vermilion front pillars
-    const pillarPositions = [-0.42, -0.18, 0.18, 0.42];
-    for (const px of pillarPositions) {
-      gl3d.drawMesh('cylinder', {
-        x: cx + b.w * px, y: base + 12 + (bh - 18) / 2, z: b.y + b.h - 4,
-        sx: 11, sy: bh - 18, sz: 11,
-        color: '#dc2626', spec: 0.25
+      // Ground-floor glass storefront + glowing interior shop showcase
+      const interiorTex = buildShopInteriorTexture(b);
+      const interiorMat = new THREE.MeshStandardMaterial({
+        map: interiorTex,
+        emissiveMap: interiorTex,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.85,
+        roughness: 0.5
       });
-    }
-    // Warm sanctuary glow doorway
-    gl3d.drawMesh('box', {
-      x: cx, y: base + 34, z: b.y + b.h - 18,
-      sx: 78, sy: 44, sz: 4,
-      color: '#fde68a', emissive: '#fbbf24', emissiveIntensity: 0.55 + 0.5 * glow
-    });
-    // Sweeping Japanese hip roof
-    const roofY = base + bh - 6;
-    gl3d.drawMesh('box', {
-      x: cx, y: roofY + 3, z: cz,
-      sx: b.w + 34, sy: 7, sz: b.h + 34,
-      color: '#450a0a', spec: 0.2
-    });
-    gl3d.drawMesh('hip', {
-      x: cx, y: roofY + 30, z: cz,
-      sx: b.w + 26, sy: 48, sz: b.h + 26,
-      color: roofCol, spec: 0.22
-    });
-    // Gold ridge ornament
-    gl3d.drawMesh('box', {
-      x: cx, y: roofY + 55, z: cz,
-      sx: b.w * 0.55, sy: 7, sz: 10,
-      color: '#fbbf24', emissive: '#f59e0b', emissiveIntensity: 0.25 * glow, spec: 0.6
-    });
-  }
+      interiorMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+      occludeMats.push(interiorMat);
+      this.glowMaterials.push({ mat: interiorMat, base: 0.85, minDay: 0.3 });
 
-  function drawYataiStall3D(gl3d, b, base, bh, timeSec, glow) {
-    const cx = b.x + b.w / 2;
-    const cz = b.y + b.h / 2;
-    // Wooden counter base
-    gl3d.drawMesh('box', {
-      x: cx, y: base + 18, z: cz + 8,
-      sx: b.w - 10, sy: 26, sz: b.h - 14,
-      color: '#5c2d16', spec: 0.12
-    });
-    // Warm kitchen glow inside
-    gl3d.drawMesh('box', {
-      x: cx, y: base + 36, z: cz - 6,
-      sx: b.w - 28, sy: 22, sz: b.h - 36,
-      color: '#fb923c', emissive: '#f97316', emissiveIntensity: 0.45 + 0.5 * glow
-    });
-    // Corner wooden posts
-    const dx = b.w / 2 - 12;
-    const dz = b.h / 2 - 10;
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        gl3d.drawMesh('cylinder', {
-          x: cx + sx * dx, y: base + 32, z: cz + sz * dz,
-          sx: 7, sy: 54, sz: 7,
-          color: '#78350f'
+      const shopFrontW = Math.min(b.w * 0.74, b.w - 20);
+      if (shopFrontW > 24) {
+        this.addBox(bGroup, cx, base + 20, b.y + b.h + 0.35, shopFrontW, 24, 0.8, interiorMat, false, false);
+        this.addBox(bGroup, cx, base + 20, b.y + b.h + 1.1, shopFrontW, 24, 0.6, glassReflectiveMat, false, false);
+        // Entrance canopy awning
+        const awnMat = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(b.accent || '#38bdf8'),
+          roughness: 0.55,
+          metalness: 0.15
         });
+        awnMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+        occludeMats.push(awnMat);
+        const awn = this.addBox(bGroup, cx, base + 34, b.y + b.h + 8, shopFrontW + 10, 3, 14, awnMat, true, false);
+        awn.rotation.x = 0.22;
       }
-    }
-    // Pitched awning roof
-    gl3d.drawMesh('gable', {
-      x: cx, y: base + bh + 12, z: cz,
-      sx: b.w + 22, sy: 28, sz: b.h + 22,
-      color: '#9a3412', spec: 0.15
-    });
-    // Hanging Noren curtains
-    for (let i = 0; i < 4; i++) {
-      const cw = (b.w - 30) / 4;
-      gl3d.drawMesh('box', {
-        x: b.x + 15 + cw / 2 + i * cw, y: base + 42, z: b.y + b.h - 4,
-        sx: cw - 4, sy: 14, sz: 2,
-        color: i % 2 === 0 ? '#f59e0b' : '#fef3c7'
+
+      // Upper floor reflective lit windows
+      const floors = Math.max(1, Math.floor((bh - 34) / 42));
+      const winCols = Math.max(2, Math.floor((b.w - 32) / 48));
+      const winMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(b.type === 'konbini' ? '#bae6fd' : b.type === 'arcade' ? '#e879f9' : '#fed7aa'),
+        emissive: new THREE.Color(b.type === 'arcade' ? '#c084fc' : '#fde68a'),
+        emissiveIntensity: 0.72,
+        roughness: 0.15,
+        metalness: 0.35
       });
+      winMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+      occludeMats.push(winMat);
+      this.glowMaterials.push({ mat: winMat, base: 0.72, minDay: 0.12 });
+
+      for (let f = 1; f <= floors; f++) {
+        const wy = base + 22 + f * 40;
+        const winW = 24;
+        const step = (b.w - 24) / winCols;
+        for (let col = 0; col < winCols; col++) {
+          const wx = b.x + 12 + step * (col + 0.5);
+          this.addBox(bGroup, wx, wy, b.y + b.h + 0.4, winW, 18, 0.8, winMat, false, false);
+        }
+      }
+
+      // Japanese Neon Signboard on front facade
+      const signTex = makeSignTexture(this.engine, b);
+      const signMat = new THREE.MeshStandardMaterial({
+        map: signTex,
+        emissiveMap: signTex,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.82,
+        roughness: 0.22
+      });
+      signMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+      occludeMats.push(signMat);
+      this.glowMaterials.push({ mat: signMat, base: 0.82, minDay: 0.3 });
+
+      const signW = Math.min(b.w - 14, 150);
+      const signH = signW * 0.27;
+      this.addBox(bGroup, cx, base + Math.min(bh - 12, 62), b.y + b.h + 2.5, signW, signH, 3.2, signMat, true, false);
+
+      bGroup.userData.worldBox = new THREE.Box3(
+        new THREE.Vector3(b.x, 0, b.y),
+        new THREE.Vector3(b.x + b.w, roofY + 45, b.y + b.h)
+      );
+      root.add(bGroup);
+      this.engine.registerOccludable(bGroup, occludeMats);
     }
   }
 
-  function drawKoiPond3D(gl3d, b, timeSec, themeName) {
-    const glow = getThemeEnv(themeName).glowAlpha;
+  buildKoiPond(root, b) {
     const cx = b.x + b.w / 2;
     const cz = b.y + b.h / 2;
     const base = 2.5;
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.78 });
+    this.addBox(root, cx, base + 3.5, b.y - 7, b.w + 28, 7, 14, stoneMat, true, true);
+    this.addBox(root, cx, base + 3.5, b.y + b.h + 7, b.w + 28, 7, 14, stoneMat, true, true);
+    this.addBox(root, b.x - 7, base + 3.5, cz, 14, 7, b.h, stoneMat, true, true);
+    this.addBox(root, b.x + b.w + 7, base + 3.5, cz, 14, 7, b.h, stoneMat, true, true);
 
-    // Raised stone rim walls (4 borders framing recessed water)
-    const rim = 14;
-    const rimH = 7;
-    // Top / Bottom / Left / Right rims
-    gl3d.drawMesh('box', { x: cx, y: base + rimH / 2, z: b.y - rim / 2, sx: b.w + rim * 2, sy: rimH, sz: rim, color: '#64748b', spec: 0.15 });
-    gl3d.drawMesh('box', { x: cx, y: base + rimH / 2, z: b.y + b.h + rim / 2, sx: b.w + rim * 2, sy: rimH, sz: rim, color: '#64748b', spec: 0.15 });
-    gl3d.drawMesh('box', { x: b.x - rim / 2, y: base + rimH / 2, z: cz, sx: rim, sy: rimH, sz: b.h, color: '#475569', spec: 0.15 });
-    gl3d.drawMesh('box', { x: b.x + b.w + rim / 2, y: base + rimH / 2, z: cz, sx: rim, sy: rimH, sz: b.h, color: '#475569', spec: 0.15 });
+    const basin = new THREE.Mesh(
+      new THREE.PlaneGeometry(b.w, b.h),
+      new THREE.MeshStandardMaterial({ color: 0x05283d, roughness: 0.9 })
+    );
+    basin.rotation.x = -Math.PI / 2;
+    basin.position.set(cx, base + 0.5, cz);
+    root.add(basin);
 
-    // Deep pond basin floor
-    gl3d.drawMesh('plane', {
-      x: cx, y: base + 0.5, z: cz,
-      sx: b.w, sy: 1, sz: b.h,
-      color: '#06283d', spec: 0.1
-    });
-
-    // Swimming 3D Koi Fish
-    for (const k of KOI_FISH) {
-      const angle = timeSec * k.speed + k.phase;
-      const fx = b.x + k.offsetX + Math.cos(angle) * 32;
-      const fz = b.y + k.offsetY + Math.sin(angle * 1.3) * 18;
-      const vx = -Math.sin(angle) * 32 * k.speed;
-      const vz = Math.cos(angle * 1.3) * 18 * 1.3 * k.speed;
-      const yaw = Math.atan2(vx, vz);
-
-      // Koi body
-      gl3d.drawMesh('sphere', {
-        x: fx, y: base + 2.5, z: fz,
-        ry: yaw,
-        sx: 8, sy: 5, sz: 18,
-        color: k.color, emissive: k.color, emissiveIntensity: 0.18 + 0.15 * glow
-      });
-      // Tail fin
-      const wag = Math.sin(timeSec * 9 + k.phase) * 0.35;
-      gl3d.drawMesh('cone', {
-        x: fx - Math.sin(yaw) * 10, y: base + 2.5, z: fz - Math.cos(yaw) * 10,
-        rx: Math.PI / 2, ry: yaw + wag,
-        sx: 6, sy: 9, sz: 3,
-        color: k.color
-      });
-    }
-
-    // 3D Lily pads on surface
-    const pads = [
-      { x: b.x + 55, z: b.y + 48, r: 16 },
-      { x: b.x + 76, z: b.y + 62, r: 11 },
-      { x: b.x + 265, z: b.y + 165, r: 18 },
-      { x: b.x + 240, z: b.y + 180, r: 12 }
+    const koiDefs = [
+      { offsetX: 80, offsetY: 70, speed: 0.7, color: '#fb7185', phase: 0 },
+      { offsetX: 165, offsetY: 115, speed: 0.55, color: '#f97316', phase: 1.9 },
+      { offsetX: 230, offsetY: 80, speed: 0.65, color: '#f8fafc', phase: 3.7 },
+      { offsetX: 130, offsetY: 165, speed: 0.5, color: '#fbbf24', phase: 5.1 }
     ];
-    for (const p of pads) {
-      gl3d.drawMesh('cylinder', {
-        x: p.x, y: base + 4.4, z: p.z,
-        sx: p.r, sy: 0.8, sz: p.r,
-        color: '#16a34a', spec: 0.2
-      });
+    for (const k of koiDefs) {
+      const fish = new THREE.Mesh(
+        new THREE.SphereGeometry(4, 10, 8),
+        new THREE.MeshStandardMaterial({ color: k.color, emissive: k.color, emissiveIntensity: 0.22, roughness: 0.3 })
+      );
+      fish.scale.set(1, 0.65, 2.2);
+      root.add(fish);
+      this.koiEntries.push({ mesh: fish, b, ...k });
     }
 
-    // Translucent water surface
-    gl3d.drawMesh('plane', {
-      x: cx, y: base + 4.1, z: cz,
-      sx: b.w, sy: 1, sz: b.h,
-      color: '#0ea5e9', emissive: '#0369a1', emissiveIntensity: 0.22 * glow,
-      alpha: 0.56, spec: 0.85, noDepthWrite: true
+    const lilyMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.6 });
+    for (const p of [
+      { x: b.x + 55, z: b.y + 48, r: 9 },
+      { x: b.x + 76, z: b.y + 62, r: 6 },
+      { x: b.x + 265, z: b.y + 165, r: 10 },
+      { x: b.x + 240, z: b.y + 180, r: 7 }
+    ]) {
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(p.r, p.r, 0.8, 14), lilyMat);
+      pad.position.set(p.x, base + 4.3, p.z);
+      root.add(pad);
+    }
+
+    const waterMat = new THREE.MeshPhysicalMaterial({
+      color: 0x0ea5e9,
+      normalMap: this.waterNormalMap,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughness: 0.08,
+      metalness: 0.1,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+      transparent: true,
+      opacity: 0.68
     });
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(b.w, b.h), waterMat);
+    water.rotation.x = -Math.PI / 2;
+    water.position.set(cx, base + 4.1, cz);
+    root.add(water);
+  }
 
-    // Expanding water ripple rings
-    for (let i = 0; i < 3; i++) {
-      const r = ((timeSec * 18 + i * 24) % 42) + 8;
-      gl3d.drawMesh('ring', {
-        x: b.x + 110 + i * 68, y: base + 4.3, z: b.y + 88 + (i % 2) * 44,
-        sx: r, sy: 1, sz: r,
-        color: '#bae6fd', alpha: (1 - r / 50) * 0.45,
-        noDepthWrite: true
-      });
+  buildToriiGate(root) {
+    const x = 330, z = 1135, base = getGroundHeight(x, z);
+    const tg = new THREE.Group();
+    const vermilion = new THREE.MeshPhysicalMaterial({ color: 0xdc2626, roughness: 0.35, clearcoat: 0.5 });
+    vermilion.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+    const dark = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55 });
+    dark.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+
+    this.addBox(tg, x - 52, base + 7, z, 20, 14, 20, dark, true, true);
+    this.addBox(tg, x + 52, base + 7, z, 20, 14, 20, dark, true, true);
+    for (const dx of [-50, 50]) {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 7, 92, 14), vermilion);
+      col.position.set(x + dx, base + 56, z);
+      col.rotation.z = dx < 0 ? -0.03 : 0.03;
+      col.castShadow = true;
+      tg.add(col);
+    }
+    this.addBox(tg, x, base + 76, z, 132, 9, 10, vermilion, true, true);
+    this.addBox(tg, x, base + 99, z, 154, 10, 16, vermilion, true, true);
+    this.addBox(tg, x, base + 106, z, 164, 6, 19, dark, true, true);
+
+    tg.userData.worldBox = new THREE.Box3(
+      new THREE.Vector3(240, 0, 1110),
+      new THREE.Vector3(420, 120, 1165)
+    );
+    root.add(tg);
+    this.engine.registerOccludable(tg, [vermilion, dark]);
+  }
+
+  buildPlaygrounds(root) {
+    const grassMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.9 });
+    const sandMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.95 });
+    const redMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.4 });
+    const yellowMat = new THREE.MeshPhysicalMaterial({ color: 0xfacc15, roughness: 0.25, clearcoat: 0.8 });
+    const blueMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.35, metalness: 0.5 });
+    const pinkMat = new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.45 });
+    const greenMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.4 });
+    const purpleMat = new THREE.MeshStandardMaterial({ color: 0xa855f7, roughness: 0.35 });
+
+    for (const pg of PLAYGROUNDS) {
+      const base = 2.5;
+      const cx = pg.x + pg.w / 2;
+      const cz = pg.y + pg.h / 2;
+      this.addBox(root, cx, base + 0.6, cz, pg.w, 1.2, pg.h, grassMat, false, true);
+      this.addBox(root, cx + pg.w * 0.24, base + 1.5, cz + pg.h * 0.16, 56, 2.2, 44, sandMat, false, true);
+
+      const sx = cx - pg.w * 0.26, sz = cz - pg.h * 0.14;
+      this.addBox(root, sx, base + 16, sz, 22, 30, 22, redMat, true, true);
+      const chute = this.addBox(root, sx + 18, base + 14, sz + 18, 14, 4, 38, yellowMat, true, false);
+      chute.rotation.set(0.52, -0.78, 0);
+
+      const swX = cx + pg.w * 0.22, swZ = cz - pg.h * 0.2;
+      for (const dx of [-24, 24]) {
+        const p = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.8, 40, 8), blueMat);
+        p.position.set(swX + dx, base + 20, swZ);
+        p.rotation.z = dx < 0 ? 0.12 : -0.12;
+        p.castShadow = true;
+        root.add(p);
+      }
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.8, 52, 8), blueMat);
+      bar.rotation.z = Math.PI / 2;
+      bar.position.set(swX, base + 38, swZ);
+      root.add(bar);
+
+      const seats = [];
+      for (const dx of [-10, 10]) {
+        const seat = this.addBox(root, swX + dx, base + 15, swZ, 10, 2, 7, pinkMat, true, false);
+        seats.push({ mesh: seat, baseZ: swZ });
+      }
+
+      const ssX = cx - pg.w * 0.18, ssZ = cz + pg.h * 0.24;
+      const fulc = new THREE.Mesh(new THREE.ConeGeometry(6, 10, 10), yellowMat);
+      fulc.position.set(ssX, base + 5, ssZ);
+      root.add(fulc);
+      const plank = this.addBox(root, ssX, base + 10, ssZ, 46, 3, 8, greenMat, true, false);
+
+      const spX = cx + 4, spZ = cz + 2;
+      const spinner = new THREE.Mesh(new THREE.CylinderGeometry(16, 16, 3, 18), purpleMat);
+      spinner.position.set(spX, base + 4, spZ);
+      spinner.castShadow = true;
+      root.add(spinner);
+
+      this.playgroundAnimations.push({ seats, plank, spinner, phase: cx * 0.01 });
     }
   }
 
-  function drawToriiGate(gl3d) {
-    const x = 330;
-    const z = 1135;
-    const base = getGroundHeight(x, z);
+  buildInteractables(root) {
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.72 });
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.6 });
+    const vendMat = new THREE.MeshPhysicalMaterial({ color: 0x1d4ed8, roughness: 0.28, metalness: 0.35, clearcoat: 0.7 });
+    const screenMat = new THREE.MeshStandardMaterial({ color: 0xe0f2fe, emissive: 0x38bdf8, emissiveIntensity: 0.9 });
+    this.glowMaterials.push({ mat: screenMat, base: 0.9, minDay: 0.35 });
 
-    // Stone pillar bases (Kamebara)
-    gl3d.drawMesh('box', { x: x - 52, y: base + 7, z, sx: 20, sy: 14, sz: 20, color: '#1e293b', spec: 0.2 });
-    gl3d.drawMesh('box', { x: x + 52, y: base + 7, z, sx: 20, sy: 14, sz: 20, color: '#1e293b', spec: 0.2 });
-
-    // Tall vermilion pillars (Hashira)
-    gl3d.drawMesh('cylinder', { x: x - 50, y: base + 56, z, rz: -0.03, sx: 13, sy: 92, sz: 13, color: '#dc2626', spec: 0.3 });
-    gl3d.drawMesh('cylinder', { x: x + 50, y: base + 56, z, rz: 0.03, sx: 13, sy: 92, sz: 13, color: '#dc2626', spec: 0.3 });
-
-    // Lower tie beam (Nuki)
-    gl3d.drawMesh('box', { x, y: base + 76, z, sx: 132, sy: 9, sz: 10, color: '#ef4444', spec: 0.25 });
-
-    // Central plaque (Gakuzuka)
-    gl3d.drawMesh('box', { x, y: base + 89, z, sx: 16, sy: 18, sz: 11, color: '#0f172a', spec: 0.25 });
-    gl3d.drawMesh('box', { x, y: base + 89, z: z + 5.8, sx: 11, sy: 13, sz: 1, color: '#fbbf24', emissive: '#f59e0b', emissiveIntensity: 0.3 });
-
-    // Upper lintel (Shimaki + Kasagi)
-    gl3d.drawMesh('box', { x, y: base + 99, z, sx: 154, sy: 10, sz: 16, color: '#b91c1c', spec: 0.3 });
-    gl3d.drawMesh('box', { x, y: base + 106, z, sx: 164, sy: 6, sz: 19, color: '#0f172a', spec: 0.35 });
-  }
-
-  function drawInteractable(gl3d, spot, isOccupied, isNearby, timeSec, themeName) {
-    const glow = getThemeEnv(themeName).glowAlpha;
-    const base = getGroundHeight(spot.x, spot.y);
-
-    if (spot.type === 'seat') {
-      // Wooden ramen stool
-      gl3d.drawMesh('cylinder', {
-        x: spot.x, y: base + 9, z: spot.y,
-        sx: 7, sy: 18, sz: 7,
-        color: '#451a03'
-      });
-      gl3d.drawMesh('ring', {
-        x: spot.x, y: base + 6, z: spot.y,
-        sx: 10, sy: 1, sz: 10,
-        color: '#78350f'
-      });
-      gl3d.drawMesh('cylinder', {
-        x: spot.x, y: base + 19, z: spot.y,
-        sx: 22, sy: 5, sz: 22,
-        color: isOccupied ? '#f43f5e' : isNearby ? '#38bdf8' : '#d97706',
-        emissive: isNearby ? '#38bdf8' : '#000000',
-        emissiveIntensity: isNearby ? 0.35 : 0,
-        spec: 0.25
-      });
-    } else if (spot.type === 'bench') {
-      const rotY = spot.dir === 'right' ? Math.PI / 2 : 0;
-      const isRight = spot.dir === 'right';
-      // Iron legs
-      const lx = isRight ? 0 : 18;
-      const lz = isRight ? 18 : 0;
-      gl3d.drawMesh('box', { x: spot.x - lx, y: base + 7, z: spot.y - lz, ry: rotY, sx: 4, sy: 14, sz: 16, color: '#1e293b' });
-      gl3d.drawMesh('box', { x: spot.x + lx, y: base + 7, z: spot.y + lz, ry: rotY, sx: 4, sy: 14, sz: 16, color: '#1e293b' });
-      // Seat plank
-      gl3d.drawMesh('box', {
-        x: spot.x, y: base + 15, z: spot.y, ry: rotY,
-        sx: 48, sy: 4, sz: 18,
-        color: isNearby ? '#fbbf24' : '#b45309', spec: 0.15
-      });
-      // Backrest
-      const backOffX = isRight ? -7 : 0;
-      const backOffZ = isRight ? 0 : -7;
-      gl3d.drawMesh('box', {
-        x: spot.x + backOffX, y: base + 24, z: spot.y + backOffZ, ry: rotY,
-        sx: 48, sy: 12, sz: 3.5,
-        color: '#92400e', spec: 0.15
-      });
-    } else if (spot.type === 'vending') {
-      // Glowing Japanese Vending Machine
-      gl3d.drawMesh('box', {
-        x: spot.x, y: base + 26, z: spot.y,
-        sx: 32, sy: 52, sz: 24,
-        color: '#0284c7', spec: 0.35
-      });
-      // Backlit display window
-      gl3d.drawMesh('box', {
-        x: spot.x, y: base + 33, z: spot.y + 12.2,
-        sx: 24, sy: 24, sz: 1.5,
-        color: '#e0f2fe', emissive: '#38bdf8', emissiveIntensity: 0.55 + 0.55 * glow,
-        spec: 0.6
-      });
-      // Colorful drink rows
-      gl3d.drawMesh('box', { x: spot.x - 7, y: base + 38, z: spot.y + 13.1, sx: 5, sy: 7, sz: 1, color: '#22c55e', emissive: '#22c55e', emissiveIntensity: 0.4 });
-      gl3d.drawMesh('box', { x: spot.x, y: base + 38, z: spot.y + 13.1, sx: 5, sy: 7, sz: 1, color: '#ef4444', emissive: '#ef4444', emissiveIntensity: 0.4 });
-      gl3d.drawMesh('box', { x: spot.x + 7, y: base + 38, z: spot.y + 13.1, sx: 5, sy: 7, sz: 1, color: '#f59e0b', emissive: '#f59e0b', emissiveIntensity: 0.4 });
-      // Dispense slot
-      gl3d.drawMesh('box', { x: spot.x, y: base + 10, z: spot.y + 12.2, sx: 22, sy: 8, sz: 1.5, color: '#0f172a' });
-    } else if (spot.type === 'shrine') {
-      // Wooden offering box (Saisen-bako)
-      gl3d.drawMesh('box', {
-        x: spot.x, y: base + 13, z: spot.y,
-        sx: 38, sy: 24, sz: 26,
-        color: '#78350f', spec: 0.15
-      });
-      // Slatted top
-      gl3d.drawMesh('box', {
-        x: spot.x, y: base + 26, z: spot.y,
-        sx: 40, sy: 3, sz: 28,
-        color: '#b45309', spec: 0.15
-      });
-      // Bell frame & golden suzu bell
-      gl3d.drawMesh('cylinder', { x: spot.x, y: base + 42, z: spot.y - 4, sx: 3, sy: 32, sz: 3, color: '#f8fafc' });
-      gl3d.drawMesh('sphere', {
-        x: spot.x, y: base + 48 + Math.sin(timeSec * 3) * 0.6, z: spot.y,
-        sx: 14, sy: 14, sz: 14,
-        color: '#fbbf24', emissive: '#f59e0b', emissiveIntensity: 0.3 + 0.3 * glow, spec: 0.8
-      });
-    }
-
-    // Nearby highlight pulse ring on ground
-    if (isNearby) {
-      const pulse = 24 + Math.sin(timeSec * 5) * 3;
-      gl3d.drawMesh('ring', {
-        x: spot.x, y: base + 0.45, z: spot.y,
-        sx: pulse, sy: 1, sz: pulse,
-        color: '#38bdf8', emissive: '#38bdf8', emissiveIntensity: 0.7,
-        alpha: 0.75, noDepthWrite: true
-      });
+    for (const spot of INTERACTABLES) {
+      const base = getGroundHeight(spot.x, spot.y);
+      const g = new THREE.Group();
+      if (spot.type === 'seat') {
+        const ped = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 3.5, 18, 10), legMat);
+        ped.position.set(spot.x, base + 9, spot.y);
+        const cushionMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.55 });
+        const top = new THREE.Mesh(new THREE.CylinderGeometry(11, 11, 5, 16), cushionMat);
+        top.position.set(spot.x, base + 19, spot.y);
+        top.castShadow = true;
+        g.add(ped, top);
+        this.interactMeshes.set(spot.id, { highlightMat: cushionMat, defaultHex: '#d97706' });
+      } else if (spot.type === 'bench') {
+        const rotY = spot.dir === 'right' ? Math.PI / 2 : 0;
+        const benchMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.7 });
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(48, 4, 18), benchMat);
+        seat.position.set(spot.x, base + 15, spot.y);
+        seat.rotation.y = rotY;
+        seat.castShadow = true;
+        const back = new THREE.Mesh(new THREE.BoxGeometry(48, 12, 3), benchMat);
+        back.position.set(spot.x + (spot.dir === 'right' ? -7 : 0), base + 22, spot.y + (spot.dir === 'right' ? 0 : -7));
+        back.rotation.y = rotY;
+        back.castShadow = true;
+        g.add(seat, back);
+        this.interactMeshes.set(spot.id, { highlightMat: benchMat, defaultHex: '#b45309' });
+      } else if (spot.type === 'vending') {
+        this.addBox(g, spot.x, base + 22, spot.y, 26, 44, 18, vendMat, true, true);
+        this.addBox(g, spot.x, base + 26, spot.y + 9.4, 20, 22, 1.2, screenMat, false, false);
+        this.interactMeshes.set(spot.id, { highlightMat: screenMat, defaultHex: '#e0f2fe' });
+      } else if (spot.type === 'shrine') {
+        this.addBox(g, spot.x, base + 12, spot.y, 28, 24, 20, woodMat, true, true);
+        const bellMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.9, roughness: 0.2 });
+        const bell = new THREE.Mesh(new THREE.SphereGeometry(6.5, 14, 12), bellMat);
+        bell.position.set(spot.x, base + 34, spot.y);
+        g.add(bell);
+        this.interactMeshes.set(spot.id, { highlightMat: bellMat, defaultHex: '#facc15' });
+      }
+      root.add(g);
     }
   }
 
-  function drawInteractablePromptOverlay(ctx, proj, spot, timeSec) {
-    if (!proj || !proj.visible) return;
-    const bob = Math.sin(timeSec * 5) * 3;
-    const label = `[E] ${spot.label}`;
-    ctx.save();
-    ctx.font = '700 11.5px "Segoe UI", sans-serif';
-    const w = ctx.measureText(label).width + 18;
-    const px = proj.x;
-    const py = proj.y - 16 + bob;
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-    drawRoundedRect2D(ctx, px - w / 2, py - 11, w, 22, 11);
-    ctx.fill();
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.fillStyle = '#f8fafc';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, px, py);
-    ctx.restore();
-  }
+  buildTrees(root) {
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.92 });
+    const pineMats = [
+      new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.85 }),
+      new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.85 }),
+      new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.82 })
+    ];
+    const sakuraMats = [
+      new THREE.MeshStandardMaterial({ color: 0xf9a8d4, roughness: 0.78 }),
+      new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.78 }),
+      new THREE.MeshStandardMaterial({ color: 0xfbcfe8, roughness: 0.75 })
+    ];
+    const mapleMats = [
+      new THREE.MeshStandardMaterial({ color: 0xfb923c, roughness: 0.82 }),
+      new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.82 }),
+      new THREE.MeshStandardMaterial({ color: 0xfdba74, roughness: 0.8 })
+    ];
 
-  function drawTree(gl3d, t, timeSec) {
-    const base = getGroundHeight(t.x, t.y);
-    const sway = Math.sin(timeSec * 1.4 + t.x * 0.01) * 0.04;
+    for (const t of TREES) {
+      const base = getGroundHeight(t.x, t.y);
+      const tg = new THREE.Group();
+      tg.position.set(t.x, base, t.y);
 
-    // Trunk
-    gl3d.drawMesh('cylinder', {
-      x: t.x, y: base + 24, z: t.y,
-      rz: sway * 0.5,
-      sx: 12, sy: 48, sz: 12,
-      color: '#451a03', spec: 0.06
-    });
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(5, 7, 48, 10), trunkMat);
+      trunk.position.y = 24;
+      trunk.castShadow = true;
+      tg.add(trunk);
 
-    if (t.kind === 'pine') {
-      const tiers = [
-        { y: 46, s: 56, h: 36, c: '#166534' },
-        { y: 68, s: 44, h: 32, c: '#15803d' },
-        { y: 88, s: 30, h: 26, c: '#22c55e' }
-      ];
-      for (const tier of tiers) {
-        gl3d.drawMesh('cone', {
-          x: t.x + sway * 16, y: base + tier.y, z: t.y,
-          rz: sway,
-          sx: tier.s, sy: tier.h, sz: tier.s,
-          color: tier.c, spec: 0.08
+      const canopy = new THREE.Group();
+      if (t.kind === 'pine') {
+        [
+          { y: 46, r: 28, h: 36, m: pineMats[0] },
+          { y: 68, r: 22, h: 32, m: pineMats[1] },
+          { y: 88, r: 15, h: 26, m: pineMats[2] }
+        ].forEach((tier) => {
+          const cone = new THREE.Mesh(new THREE.ConeGeometry(tier.r, tier.h, 10), tier.m);
+          cone.position.y = tier.y;
+          cone.castShadow = true;
+          canopy.add(cone);
+        });
+      } else {
+        const pal = t.kind === 'sakura' ? sakuraMats : mapleMats;
+        [
+          { x: 0, y: 58, z: 0, sx: 32, sy: 24, m: pal[1] },
+          { x: -18, y: 50, z: 10, sx: 22, sy: 18, m: pal[0] },
+          { x: 18, y: 52, z: -8, sx: 22, sy: 18, m: pal[0] },
+          { x: 0, y: 74, z: 0, sx: 20, sy: 15, m: pal[2] }
+        ].forEach((b) => {
+          const s = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), b.m);
+          s.position.set(b.x, b.y, b.z);
+          s.scale.set(b.sx, b.sy, b.sx);
+          s.castShadow = true;
+          canopy.add(s);
         });
       }
-      return;
+      tg.add(canopy);
+      root.add(tg);
+      this.treeCanopies.push({ group: canopy, phase: t.x * 0.01 });
     }
-
-    const palette =
-      t.kind === 'sakura'
-        ? ['#f9a8d4', '#f472b6', '#fbcfe8']
-        : ['#fb923c', '#ea580c', '#fdba74'];
-
-    const sxOff = sway * 38;
-    gl3d.drawMesh('sphere', {
-      x: t.x + sxOff, y: base + 58, z: t.y,
-      sx: 64, sy: 48, sz: 64,
-      color: palette[1], spec: 0.08
-    });
-    gl3d.drawMesh('sphere', {
-      x: t.x - 20 + sxOff, y: base + 50, z: t.y + 10,
-      sx: 44, sy: 36, sz: 44,
-      color: palette[0], spec: 0.08
-    });
-    gl3d.drawMesh('sphere', {
-      x: t.x + 22 + sxOff, y: base + 52, z: t.y - 8,
-      sx: 44, sy: 36, sz: 44,
-      color: palette[0], spec: 0.08
-    });
-    gl3d.drawMesh('sphere', {
-      x: t.x + sxOff * 1.2, y: base + 74, z: t.y,
-      sx: 38, sy: 28, sz: 38,
-      color: palette[2], spec: 0.08
-    });
   }
 
-  function drawOverheadLanterns(gl3d, timeSec, themeName) {
-    const glow = getThemeEnv(themeName).glowAlpha;
+  buildOverheadLanterns(root) {
+    const cableMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7 });
     const strings = [
       { x1: 1180, z1: 270, x2: 1450, z2: 400 },
       { x1: 1460, z1: 270, x2: 1760, z2: 390 },
       { x1: 1450, z1: 420, x2: 1750, z2: 420 }
     ];
     const hangY = 98;
-
     for (const s of strings) {
-      const dx = s.x2 - s.x1;
-      const dz = s.z2 - s.z1;
+      const dx = s.x2 - s.x1, dz = s.z2 - s.z1;
       const len = Math.hypot(dx, dz);
-      const yaw = Math.atan2(dx, dz);
-      // Cable
-      gl3d.drawMesh('cylinder', {
-        x: (s.x1 + s.x2) / 2, y: hangY + 6, z: (s.z1 + s.z2) / 2,
-        rx: Math.PI / 2, ry: yaw,
-        sx: 1.5, sy: len, sz: 1.5,
-        color: '#0f172a'
-      });
+      const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, len, 6), cableMat);
+      cable.position.set((s.x1 + s.x2) / 2, hangY + 6, (s.z1 + s.z2) / 2);
+      cable.rotation.x = Math.PI / 2;
+      cable.rotation.z = -Math.atan2(dx, dz);
+      root.add(cable);
 
-      const steps = 6;
-      for (let i = 1; i < steps; i++) {
-        const t = i / steps;
+      for (let i = 1; i < 6; i++) {
+        const t = i / 6;
         const lx = s.x1 + dx * t;
         const lz = s.z1 + dz * t;
         const sag = Math.sin(t * Math.PI) * 10;
-        const sway = Math.sin(timeSec * 2 + i) * 1.8;
-        const col = i % 2 === 0 ? '#f43f5e' : '#f59e0b';
-
-        // Lantern body
-        gl3d.drawMesh('sphere', {
-          x: lx + sway, y: hangY - sag, z: lz,
-          sx: 12, sy: 16, sz: 12,
-          color: col, emissive: col, emissiveIntensity: 0.45 + 0.75 * glow
-        });
-        // Dark top/bottom caps
-        gl3d.drawMesh('cylinder', { x: lx + sway, y: hangY - sag + 8, z: lz, sx: 7, sy: 2.5, sz: 7, color: '#0f172a' });
-        gl3d.drawMesh('cylinder', { x: lx + sway, y: hangY - sag - 8, z: lz, sx: 7, sy: 2.5, sz: 7, color: '#0f172a' });
+        const col = i % 2 === 0 ? 0xf43f5e : 0xf59e0b;
+        const lMat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.25 });
+        this.glowMaterials.push({ mat: lMat, base: 1.25, minDay: 0.25 });
+        const body = new THREE.Mesh(new THREE.SphereGeometry(6.5, 10, 8), lMat);
+        body.scale.set(1, 1.35, 1);
+        body.position.set(lx, hangY - sag, lz);
+        root.add(body);
+        this.lanternEntries.push({ mesh: body, baseX: lx, phase: i });
       }
     }
   }
 
-  function drawTrainOverpass(gl3d, timeSec, themeName, camX = 580, camZ = 540) {
-    if (camZ > 1500) return;
-    const glow = getThemeEnv(themeName).glowAlpha;
+  buildTrainOverpass(root) {
     const deckY = 74;
+    const deckMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.72 });
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.65 });
+    this.addBox(root, WORLD_WIDTH / 2, deckY, 29, WORLD_WIDTH + 400, 10, 34, deckMat, true, true);
+    this.addBox(root, WORLD_WIDTH / 2, deckY + 7, 13, WORLD_WIDTH + 400, 6, 3, railMat, false, false);
+    this.addBox(root, WORLD_WIDTH / 2, deckY + 7, 45, WORLD_WIDTH + 400, 6, 3, railMat, false, false);
 
-    // Viaduct deck along top edge z = 29
-    gl3d.drawMesh('box', {
-      x: WORLD_WIDTH / 2, y: deckY, z: 29,
-      sx: WORLD_WIDTH + 400, sy: 10, sz: 34,
-      color: '#1e293b', spec: 0.15
-    });
-    // Side parapet walls
-    gl3d.drawMesh('box', { x: WORLD_WIDTH / 2, y: deckY + 7, z: 13, sx: WORLD_WIDTH + 400, sy: 6, sz: 3, color: '#475569' });
-    gl3d.drawMesh('box', { x: WORLD_WIDTH / 2, y: deckY + 7, z: 45, sx: WORLD_WIDTH + 400, sy: 6, sz: 3, color: '#475569' });
+    for (let px = 160; px <= WORLD_WIDTH - 120; px += 320) {
+      this.addBox(root, px, deckY / 2, 29, 18, deckY, 22, railMat, true, true);
+    }
 
-    // Concrete bridge piers inside camera window
-    const startPierX = Math.max(160, Math.floor((camX - 1500) / 320) * 320 + 160);
-    for (let px = startPierX; px <= Math.min(WORLD_WIDTH - 120, camX + 1500); px += 320) {
-      gl3d.drawMesh('box', {
-        x: px, y: deckY / 2, z: 29,
-        sx: 18, sy: deckY, sz: 22,
-        color: '#334155', spec: 0.1
+    // 4-car Yamanote Express
+    const carBodyMat = new THREE.MeshPhysicalMaterial({ color: 0xe2e8f0, roughness: 0.25, clearcoat: 0.8 });
+    const stripeMat = new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x10b981, emissiveIntensity: 0.35 });
+    const winMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfde047, emissiveIntensity: 0.9 });
+    this.glowMaterials.push({ mat: winMat, base: 0.9, minDay: 0.3 });
+
+    for (let c = 0; c < 4; c++) {
+      const cg = new THREE.Group();
+      this.addBox(cg, 0, deckY + 15, 29, 118, 20, 22, carBodyMat, true, false);
+      this.addBox(cg, 0, deckY + 11, 40.3, 116, 4, 0.8, stripeMat, false, false);
+      for (let w = 0; w < 4; w++) {
+        this.addBox(cg, -39 + w * 26, deckY + 18, 40.3, 16, 7, 0.8, winMat, false, false);
+      }
+      this.engine.dynamicWorldRoot.add(cg);
+      this.trainCars.push(cg);
+    }
+  }
+
+  buildPetalsAndWalkRing() {
+    const dyn = this.engine.dynamicWorldRoot;
+    for (let i = 0; i < 110; i++) {
+      this.petals.push({
+        x: (i * 197) % 2400,
+        y: (i * 313) % 1800,
+        h: 18 + ((i * 53) % 95),
+        vx: 18 + (i % 5) * 6,
+        vy: 14 + (i % 4) * 5,
+        vh: 7 + (i % 3) * 3,
+        phase: i * 0.7
       });
     }
+    const petalMat = new THREE.MeshStandardMaterial({
+      color: 0xfbcfe8,
+      emissive: 0xf9a8d4,
+      emissiveIntensity: 0.3,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.86
+    });
+    this.petalInstanced = new THREE.InstancedMesh(new THREE.PlaneGeometry(3.8, 2.2), petalMat, this.petals.length);
+    dyn.add(this.petalInstanced);
 
-    // 4-car 3D Yamanote commuter train every 18s
-    const cycle = timeSec % 18;
-    if (cycle < 10) {
-      const trainX = -520 + (cycle / 10) * (WORLD_WIDTH + 1040);
-      for (let car = 0; car < 4; car++) {
-        const cx = trainX + car * 126 + 59;
-        // Train car body
-        gl3d.drawMesh('box', {
-          x: cx, y: deckY + 15, z: 29,
-          sx: 118, sy: 20, sz: 22,
-          color: '#e2e8f0', spec: 0.45
-        });
-        // Yamanote emerald stripe
-        gl3d.drawMesh('box', {
-          x: cx, y: deckY + 11, z: 40.3,
-          sx: 116, sy: 4, sz: 0.8,
-          color: '#10b981', emissive: '#10b981', emissiveIntensity: 0.25 * glow
-        });
-        // Lit passenger windows
-        for (let w = 0; w < 4; w++) {
-          gl3d.drawMesh('box', {
-            x: cx - 39 + w * 26, y: deckY + 18, z: 40.3,
-            sx: 16, sy: 7, sz: 0.8,
-            color: '#fef08a', emissive: '#fde047', emissiveIntensity: 0.65 + 0.35 * glow
-          });
-        }
-        // Train front headlight on lead car
-        if (car === 3) {
-          gl3d.drawMesh('sphere', {
-            x: cx + 59, y: deckY + 12, z: 29,
-            sx: 4, sy: 5, sz: 8,
-            color: '#fef9c3', emissive: '#fef08a', emissiveIntensity: 1.0
-          });
-        }
-      }
-    }
+    this.walkRing = new THREE.Mesh(
+      new THREE.RingGeometry(9, 13, 24),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.8 })
+    );
+    this.walkRing.rotation.x = -Math.PI / 2;
+    this.walkRing.visible = false;
+    dyn.add(this.walkRing);
   }
 
-  function drawSakuraPetals(gl3d, dt, timeSec, camX = 580, camZ = 540) {
-    const winW = 2400;
-    const winH = 1800;
+  update(dt, timeSec, themeName, camX, camZ, occupiedSeats, nearestSpotId, walkTarget) {
+    const theme = getThemeEnv(themeName);
+
+    if (this.lastTheme !== themeName) {
+      this.lastTheme = themeName;
+      for (const item of this.themeTargets) {
+        if (theme[item.key]) item.mat.color.set(theme[item.key]);
+      }
+      for (const g of this.glowMaterials) {
+        g.mat.emissiveIntensity = g.base * Math.max(g.minDay || 0.2, theme.glowAlpha);
+      }
+    }
+
+    // Real-time synced traffic light colors
+    const traffic = window.WorldData.getTrafficState(Date.now());
+    const sigHex = (s) => (s === 'green' ? 0x22c55e : s === 'yellow' ? 0xfacc15 : 0xef4444);
+    const nsCol = sigHex(traffic.ns);
+    const ewCol = sigHex(traffic.ew);
+    for (const m of this.nsSignalMats) {
+      m.color.setHex(nsCol);
+      m.emissive.setHex(nsCol);
+    }
+    for (const m of this.ewSignalMats) {
+      m.color.setHex(ewCol);
+      m.emissive.setHex(ewCol);
+    }
+
+    // Swimming Koi
+    for (const k of this.koiEntries) {
+      const ang = timeSec * k.speed + k.phase;
+      const fx = k.b.x + k.offsetX + Math.cos(ang) * 32;
+      const fz = k.b.y + k.offsetY + Math.sin(ang * 1.3) * 18;
+      const vx = -Math.sin(ang) * 32 * k.speed;
+      const vz = Math.cos(ang * 1.3) * 18 * 1.3 * k.speed;
+      k.mesh.position.set(fx, 5.0, fz);
+      k.mesh.rotation.y = Math.atan2(vx, vz);
+    }
+    if (this.waterNormalMap) {
+      this.waterNormalMap.offset.set(timeSec * 0.03, timeSec * 0.02);
+    }
+
+    // Playgrounds & Trees & Lanterns
+    for (const p of this.playgroundAnimations) {
+      const sw = Math.sin(timeSec * 2.4 + p.phase) * 0.28;
+      for (const s of p.seats) {
+        s.mesh.rotation.x = sw;
+        s.mesh.position.z = s.baseZ + Math.sin(sw) * 8;
+      }
+      p.plank.rotation.z = Math.sin(timeSec * 2.0 + p.phase) * 0.18;
+      p.spinner.rotation.y = timeSec * 1.4;
+    }
+
+    for (const t of this.treeCanopies) {
+      t.group.rotation.z = Math.sin(timeSec * 1.4 + t.phase) * 0.025;
+    }
+
+    for (const l of this.lanternEntries) {
+      l.mesh.position.x = l.baseX + Math.sin(timeSec * 2.0 + l.phase) * 1.8;
+    }
+
+    // Express Train
+    const cycle = timeSec % 18;
+    const trainActive = cycle < 10;
+    const trainX = -520 + (cycle / 10) * (WORLD_WIDTH + 1040);
+    for (let c = 0; c < this.trainCars.length; c++) {
+      this.trainCars[c].visible = trainActive;
+      if (trainActive) {
+        this.trainCars[c].position.x = trainX + c * 126 + 59;
+      }
+    }
+
+    // Nearest Interactable Highlight
+    for (const [id, entry] of this.interactMeshes) {
+      const isNear = nearestSpotId === id;
+      const isOcc = occupiedSeats.has(id);
+      if (isOcc) entry.highlightMat.color.set('#f43f5e');
+      else if (isNear) entry.highlightMat.color.set('#38bdf8');
+      else entry.highlightMat.color.set(entry.defaultHex);
+    }
+
+    // Walk target ring
+    if (walkTarget) {
+      this.walkRing.visible = true;
+      const gy = getGroundHeight(walkTarget.x, walkTarget.y);
+      this.walkRing.position.set(walkTarget.x, gy + 0.45, walkTarget.y);
+      const sc = 1 + Math.sin(timeSec * 8) * 0.18;
+      this.walkRing.scale.set(sc, sc, 1);
+    } else {
+      this.walkRing.visible = false;
+    }
+
+    // Drifting Sakura Petals wrapped around camera window
+    const winW = 2400, winH = 1800;
     const baseOffX = Math.floor((camX - winW * 0.5) / winW) * winW;
     const baseOffZ = Math.floor((camZ - winH * 0.5) / winH) * winH;
+    const m4 = new THREE.Matrix4();
+    const euler = new THREE.Euler();
+    const quat = new THREE.Quaternion();
+    const scale = new THREE.Vector3(1, 1, 1);
 
-    for (const p of PETALS) {
+    for (let i = 0; i < this.petals.length; i++) {
+      const p = this.petals[i];
       p.x = (p.x + p.vx * dt + Math.sin(timeSec + p.phase) * 0.4) % winW;
       p.y = (p.y + p.vy * dt) % winH;
       p.h -= p.vh * dt;
@@ -1309,101 +1094,57 @@
       let wz = baseOffZ + p.y;
       if (wz < camZ - winH * 0.5) wz += winH;
 
-      gl3d.drawMesh('plane', {
-        x: wx, y: p.h, z: wz,
-        rx: Math.sin(timeSec * 2.2 + p.phase) * 0.8,
-        ry: timeSec * 1.5 + p.phase,
-        rz: Math.cos(timeSec * 1.7 + p.phase) * 0.6,
-        sx: p.size * 1.5, sy: 1, sz: p.size * 0.9,
-        color: '#fbcfe8', emissive: '#f9a8d4', emissiveIntensity: 0.25,
-        alpha: 0.88, doubleSided: true
-      });
+      euler.set(Math.sin(timeSec * 2.2 + p.phase) * 0.8, timeSec * 1.5 + p.phase, Math.cos(timeSec * 1.7 + p.phase) * 0.6);
+      quat.setFromEuler(euler);
+      m4.compose(new THREE.Vector3(wx, p.h, wz), quat, scale);
+      this.petalInstanced.setMatrixAt(i, m4);
     }
+    this.petalInstanced.instanceMatrix.needsUpdate = true;
   }
+}
 
-  function drawPlayground(gl3d, pg, timeSec) {
-    const base = 2.5;
-    const cx = pg.x + pg.w / 2;
-    const cz = pg.y + pg.h / 2;
+const controllers = new WeakMap();
 
-    // Soft safety grass mat + wooden sandbox rim
-    gl3d.drawMesh('box', {
-      x: cx, y: base + 0.6, z: cz,
-      sx: pg.w, sy: 1.2, sz: pg.h,
-      color: '#15803d', spec: 0.05
-    });
-    gl3d.drawMesh('box', {
-      x: cx + pg.w * 0.24, y: base + 1.5, z: cz + pg.h * 0.16,
-      sx: 56, sy: 2.2, sz: 44,
-      color: '#fde68a', spec: 0.04
-    });
-
-    // Colorful 3D Slide
-    const sx = cx - pg.w * 0.26;
-    const sz = cz - pg.h * 0.14;
-    gl3d.drawMesh('box', { x: sx, y: base + 16, z: sz, sx: 22, sy: 30, sz: 22, color: '#ef4444' });
-    gl3d.drawMesh('box', { x: sx + 18, y: base + 14, z: sz + 18, rx: 0.52, ry: -0.78, sx: 14, sy: 4, sz: 38, color: '#facc15', spec: 0.45 });
-
-    // 3D Swing Set with gently swinging seats
-    const swX = cx + pg.w * 0.22;
-    const swZ = cz - pg.h * 0.2;
-    gl3d.drawMesh('cylinder', { x: swX - 24, y: base + 20, z: swZ, rz: 0.12, sx: 3.5, sy: 40, sz: 3.5, color: '#38bdf8' });
-    gl3d.drawMesh('cylinder', { x: swX + 24, y: base + 20, z: swZ, rz: -0.12, sx: 3.5, sy: 40, sz: 3.5, color: '#38bdf8' });
-    gl3d.drawMesh('cylinder', { x: swX, y: base + 38, z: swZ, rz: Math.PI / 2, sx: 3.5, sy: 52, sz: 3.5, color: '#38bdf8' });
-    const swingAng = Math.sin(timeSec * 2.4) * 0.28;
-    for (const dx of [-10, 10]) {
-      gl3d.drawMesh('box', {
-        x: swX + dx, y: base + 15, z: swZ + Math.sin(swingAng) * 8,
-        rx: swingAng,
-        sx: 10, sy: 2, sz: 7, color: '#f472b6'
-      });
-    }
-
-    // Rocking 3D Seesaw
-    const ssX = cx - pg.w * 0.18;
-    const ssZ = cz + pg.h * 0.24;
-    gl3d.drawMesh('cone', { x: ssX, y: base + 5, z: ssZ, sx: 10, sy: 10, sz: 10, color: '#f59e0b' });
-    gl3d.drawMesh('box', {
-      x: ssX, y: base + 10, z: ssZ,
-      rz: Math.sin(timeSec * 2.0) * 0.18,
-      sx: 46, sy: 3, sz: 8, color: '#22c55e'
-    });
-
-    // Rotating 3D Carousel Spinner
-    const spX = cx + 4;
-    const spZ = cz + 2;
-    gl3d.drawMesh('cylinder', {
-      x: spX, y: base + 4, z: spZ, ry: timeSec * 1.4,
-      sx: 32, sy: 3, sz: 32, color: '#a855f7', spec: 0.35
-    });
-    gl3d.drawMesh('cylinder', { x: spX, y: base + 12, z: spZ, sx: 4, sy: 16, sz: 4, color: '#e2e8f0' });
+export function ensureCityScene(engine) {
+  let ctrl = controllers.get(engine);
+  if (!ctrl) {
+    ctrl = new CitySceneController(engine);
+    controllers.set(engine, ctrl);
   }
+  return ctrl;
+}
 
-  function drawWalkTarget(gl3d, walkTarget, timeSec) {
-    if (!walkTarget) return;
-    const base = getGroundHeight(walkTarget.x, walkTarget.y);
-    const pulse = 13 + Math.sin(timeSec * 8) * 3;
-    gl3d.drawMesh('ring', {
-      x: walkTarget.x, y: base + 0.45, z: walkTarget.y,
-      sx: pulse, sy: 1, sz: pulse,
-      color: '#38bdf8', emissive: '#38bdf8', emissiveIntensity: 0.8,
-      alpha: 0.78, noDepthWrite: true
-    });
-  }
+export function drawWorld(engine, dt, timeSec, themeName, camX, camZ, occupiedSeats, nearestSpotId, walkTarget) {
+  const ctrl = ensureCityScene(engine);
+  ctrl.update(dt, timeSec, themeName, camX, camZ, occupiedSeats, nearestSpotId, walkTarget);
+}
 
-  root.WorldRenderer = {
-    getThemeEnv,
-    getGroundHeight,
-    drawGround,
-    drawBuilding,
-    drawToriiGate,
-    drawInteractable,
-    drawInteractablePromptOverlay,
-    drawTree,
-    drawOverheadLanterns,
-    drawTrainOverpass,
-    drawSakuraPetals,
-    drawPlayground,
-    drawWalkTarget
-  };
-})(window);
+export function drawInteractablePromptOverlay(ctx, proj, spot, timeSec) {
+  if (!proj || !proj.visible || !spot) return;
+  const bob = Math.sin(timeSec * 5) * 3;
+  const px = proj.x;
+  const py = proj.y - 24 + bob;
+  const label = `[E] ${spot.label}`;
+  ctx.save();
+  ctx.font = '600 12px "Segoe UI", sans-serif';
+  const w = ctx.measureText(label).width + 20;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+  ctx.beginPath();
+  ctx.roundRect(px - w / 2, py - 14, w, 28, 8);
+  ctx.fill();
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = '#f8fafc';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, px, py);
+  ctx.restore();
+}
+
+window.WorldRenderer = {
+  getThemeEnv,
+  getGroundHeight,
+  drawWorld,
+  drawInteractablePromptOverlay
+};

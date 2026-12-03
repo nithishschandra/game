@@ -5,6 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>YoruMachi 夜街 — Japanese City Social Chat Game</title>
   <link rel="stylesheet" href="/styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/build/three.module.js",
+        "three/addons/": "/vendor/three/examples/jsm/"
+      }
+    }
+  </script>
 </head>
 <body>
   <div id="app">
@@ -95,6 +103,7 @@
       <div class="controls-hint glass-panel">
         <span><kbd>WASD</kbd> / Click to Walk</span>
         <span><kbd>Shift</kbd> Sprint</span>
+        <span><kbd>Space</kbd> Jump</span>
         <span><kbd>E</kbd> Sit / Vending / Shrine</span>
         <span><kbd>Enter</kbd> Chat</span>
       </div>
@@ -234,10 +243,11 @@
   </div>
 
   <script src="/js/world-data.js"></script>
-  <script src="/js/gl3d.js"></script>
-  <script src="/js/world.js"></script>
-  <script src="/js/character.js"></script>
   <script src="/js/audio.js"></script>
-  <script src="/js/game.js"></script>
+  <script type="module" src="/js/pbr-materials.js"></script>
+  <script type="module" src="/js/gl3d.js"></script>
+  <script type="module" src="/js/world.js"></script>
+  <script type="module" src="/js/character.js"></script>
+  <script type="module" src="/js/game.js"></script>
 </body>
 </html>

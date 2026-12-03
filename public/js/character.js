@@ -1,636 +1,1137 @@
-(function (root) {
-  const EMOTE_ICONS = {
-    wave: '👋',
-    heart: '❤️',
-    laugh: '😂',
-    ramen: '🍜',
-    tea: '🍵',
-    sakura: '🌸',
-    music: '🎵',
-    sparkle: '✨'
-  };
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { getOutfitFabricMaterialProps } from './pbr-materials.js';
 
-  function drawRoundedRect(ctx, x, y, w, h, r) {
-    const radius = Math.min(r, w / 2, h / 2);
-    ctx.beginPath();
-    ctx.moveTo(x + radius, y);
-    ctx.lineTo(x + w - radius, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
-    ctx.lineTo(x + w, y + h - radius);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
-    ctx.lineTo(x + radius, y + h);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
-    ctx.lineTo(x, y + radius);
-    ctx.quadraticCurveTo(x, y, x + radius, y);
-    ctx.closePath();
+const EMOTE_ICONS = {
+  wave: '👋',
+  heart: '❤️',
+  laugh: '😂',
+  ramen: '🍜',
+  tea: '🍵',
+  sakura: '🌸',
+  music: '🎵',
+  sparkle: '✨'
+};
+
+const MODEL_PATHS = {
+  female: '/assets/models/rpm_preview.glb',
+  male: '/assets/models/rpm_character.glb',
+  alt: '/assets/models/rpm_template.glb'
+};
+
+const CLIP_PATHS = {
+  m_idle: '/assets/animations/M_Standing_Idle_001.glb',
+  m_idle_look: '/assets/animations/M_Standing_Idle_Variations_001.glb',
+  m_walk: '/assets/animations/M_Walk_001.glb',
+  m_run: '/assets/animations/M_Run_001.glb',
+  m_jump: '/assets/animations/M_Walk_Jump_001.glb',
+  m_talk: '/assets/animations/M_Talking_Variations_001.glb',
+  m_wave: '/assets/animations/M_Standing_Expressions_001.glb',
+  m_dance: '/assets/animations/M_Dances_001.glb',
+
+  f_idle: '/assets/animations/F_Standing_Idle_001.glb',
+  f_idle_look: '/assets/animations/F_Standing_Idle_Variations_001.glb',
+  f_walk: '/assets/animations/F_Walk_002.glb',
+  f_run: '/assets/animations/F_Run_001.glb',
+  f_jump: '/assets/animations/F_Walk_Jump_001.glb',
+  f_talk: '/assets/animations/F_Talking_Variations_001.glb',
+  f_dance: '/assets/animations/F_Dances_001.glb'
+};
+
+function normalizeClipInPlace(clip) {
+  if (!clip) return null;
+  const cloned = clip.clone();
+  for (const track of cloned.tracks) {
+    // Keep vertical hip bob (Y) while stripping horizontal root translation (X/Z)
+    if (track.name === 'Hips.position' || track.name.endsWith('.Hips.position')) {
+      const vals = track.values;
+      if (vals.length >= 3) {
+        const baseX = vals[0];
+        const baseZ = vals[2];
+        for (let i = 0; i < vals.length; i += 3) {
+          vals[i] = baseX;
+          vals[i + 2] = baseZ;
+        }
+      }
+    }
+  }
+  return cloned;
+}
+
+class HumanAssetCache {
+  constructor() {
+    this.loader = new GLTFLoader();
+    this.models = new Map();
+    this.clips = new Map();
+    this.coreReady = false;
+    this.loadingStarted = false;
+    this.onReadyCallbacks = [];
   }
 
-  function dirToYaw(dir) {
-    if (dir === 'right') return Math.PI / 2;
-    if (dir === 'up') return Math.PI;
-    if (dir === 'left') return -Math.PI / 2;
-    return 0; // down -> +Z toward camera
+  onReady(cb) {
+    if (this.coreReady) cb();
+    else this.onReadyCallbacks.push(cb);
   }
 
-  function drawCharacter(gl3d, c, timeSec, isSelf, isSelected, opts = {}) {
-    const groundY =
-      opts.groundY !== undefined
-        ? opts.groundY
-        : root.WorldRenderer
-        ? root.WorldRenderer.getGroundHeight(c.x, c.y)
-        : 0;
+  ensureLoaded() {
+    if (this.loadingStarted) return;
+    this.loadingStarted = true;
 
-    const vehicle = !isSitting && c.vehicle && c.vehicle !== 'none' ? c.vehicle : null;
-    const isCar = vehicle === 'car' || vehicle === 'police_car';
-    const isBike = vehicle === 'bike' || vehicle === 'police_bike';
-    const isBicycle = vehicle === 'bicycle';
+    const loadModel = (key, url) =>
+      this.loader.loadAsync(url).then((gltf) => {
+        gltf.scene.traverse((obj) => {
+          if (obj.isMesh) {
+            obj.frustumCulled = false;
+          }
+        });
+        this.models.set(key, gltf);
+      }).catch((err) => {
+        console.warn('Model load warning:', key, err);
+      });
 
-    const isMoving = Boolean(c.moving) && !isSitting;
-    const stride = isMoving && !vehicle ? Math.sin(timeSec * 14) : 0;
-    const bob = vehicle
-      ? isMoving
-        ? Math.sin(timeSec * 16) * 0.45
-        : 0
-      : isMoving
-      ? Math.abs(Math.cos(timeSec * 14)) * 2.2
-      : Math.sin(timeSec * 2.5 + (c.x || 0)) * 0.45;
-    const seatDrop = isSitting ? 4.5 : vehicle ? (isCar ? -3.5 : -6.5) : 0;
+    const loadClip = (key, url) =>
+      this.loader.loadAsync(url).then((gltf) => {
+        if (gltf.animations && gltf.animations[0]) {
+          this.clips.set(key, normalizeClipInPlace(gltf.animations[0]));
+        }
+      }).catch((err) => {
+        console.warn('Animation load warning:', key, err);
+      });
 
-    // Smooth yaw interpolation
+    // Core high-priority assets load first so characters & preview appear quickly
+    Promise.all([
+      loadModel('female', MODEL_PATHS.female),
+      loadModel('male', MODEL_PATHS.male),
+      loadClip('f_idle', CLIP_PATHS.f_idle),
+      loadClip('m_idle', CLIP_PATHS.m_idle),
+      loadClip('f_walk', CLIP_PATHS.f_walk),
+      loadClip('m_walk', CLIP_PATHS.m_walk),
+      loadClip('f_run', CLIP_PATHS.f_run),
+      loadClip('m_run', CLIP_PATHS.m_run)
+    ]).then(() => {
+      this.coreReady = true;
+      for (const cb of this.onReadyCallbacks) cb();
+      this.onReadyCallbacks = [];
+
+      // Lazy-load secondary models, look-around idles, jump, talking & dance clips
+      Promise.all([
+        loadModel('alt', MODEL_PATHS.alt),
+        loadClip('f_idle_look', CLIP_PATHS.f_idle_look),
+        loadClip('m_idle_look', CLIP_PATHS.m_idle_look),
+        loadClip('f_jump', CLIP_PATHS.f_jump),
+        loadClip('m_jump', CLIP_PATHS.m_jump),
+        loadClip('f_talk', CLIP_PATHS.f_talk),
+        loadClip('m_talk', CLIP_PATHS.m_talk),
+        loadClip('m_wave', CLIP_PATHS.m_wave),
+        loadClip('f_dance', CLIP_PATHS.f_dance),
+        loadClip('m_dance', CLIP_PATHS.m_dance)
+      ]);
+    });
+  }
+
+  getModel(gender, roleKey) {
+    if (gender === 'female') {
+      return this.models.get('female') || this.models.get('alt') || this.models.get('male');
+    }
+    if (roleKey === 'alt' && this.models.has('alt')) {
+      return this.models.get('alt');
+    }
+    return this.models.get('male') || this.models.get('female');
+  }
+
+  getClip(gender, actionName) {
+    const p = gender === 'female' ? 'f_' : 'm_';
+    if (actionName === 'wave' && gender === 'female') {
+      return this.clips.get('f_talk') || this.clips.get('m_wave');
+    }
+    return this.clips.get(p + actionName) || this.clips.get((gender === 'female' ? 'm_' : 'f_') + actionName) || null;
+  }
+}
+
+export const humanAssets = new HumanAssetCache();
+
+function buildHeadAccessory(accessory, accentColor) {
+  const g = new THREE.Group();
+  const metal = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25, metalness: 0.8 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.2 });
+
+  if (accessory === 'police_cap') {
+    const navy = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55, metalness: 0.1 });
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.095, 0.065, 16), navy);
+    crown.position.set(0, 0.125, -0.01);
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.012, 16, 1, false, -0.9, 1.8), darkMat);
+    brim.position.set(0, 0.095, 0.03);
+    const badge = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.018, 0.018, 0.008, 10),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.22, metalness: 0.9 })
+    );
+    badge.rotation.x = Math.PI / 2;
+    badge.position.set(0, 0.128, 0.098);
+    g.add(crown, brim, badge);
+  } else if (accessory === 'parcel_cap') {
+    const blue = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.6 });
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.105, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), blue);
+    dome.position.set(0, 0.085, -0.005);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.01, 0.08), blue);
+    visor.position.set(0, 0.09, 0.095);
+    visor.rotation.x = 0.12;
+    g.add(dome, visor);
+  } else if (accessory === 'hardhat') {
+    const yellow = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.28, metalness: 0.12 });
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.112, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.52), yellow);
+    shell.position.set(0, 0.085, -0.005);
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.122, 0.122, 0.01, 18), yellow);
+    brim.position.set(0, 0.085, 0.006);
+    g.add(shell, brim);
+  } else if (accessory === 'headphones') {
+    const bandMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.5 });
+    const accentMat = new THREE.MeshStandardMaterial({
+      color: accentColor || '#38bdf8',
+      emissive: accentColor || '#38bdf8',
+      emissiveIntensity: 0.35,
+      roughness: 0.3
+    });
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.01, 8, 20, Math.PI), bandMat);
+    band.position.set(0, 0.045, -0.005);
+    const earL = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.025, 14), accentMat);
+    earL.rotation.z = Math.PI / 2;
+    earL.position.set(0.098, 0.04, 0.0);
+    const earR = earL.clone();
+    earR.position.x = -0.098;
+    g.add(band, earL, earR);
+  } else if (accessory === 'glasses') {
+    const lensMat = new THREE.MeshPhysicalMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.35, roughness: 0.05, clearcoat: 1.0 });
+    const rimL = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.003, 6, 16), metal);
+    rimL.position.set(0.032, 0.058, 0.106);
+    const rimR = rimL.clone();
+    rimR.position.x = -0.032;
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.004, 0.004), metal);
+    bridge.position.set(0, 0.058, 0.106);
+    const lL = new THREE.Mesh(new THREE.CircleGeometry(0.02, 12), lensMat);
+    lL.position.set(0.032, 0.058, 0.105);
+    const lR = lL.clone();
+    lR.position.x = -0.032;
+    g.add(rimL, rimR, bridge, lL, lR);
+  } else if (accessory === 'catears') {
+    const earMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7 });
+    const innerMat = new THREE.MeshStandardMaterial({ color: accentColor || '#f472b6', roughness: 0.6 });
+    for (const side of [-1, 1]) {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.068, 4), earMat);
+      cone.position.set(side * 0.068, 0.16, 0.01);
+      cone.rotation.z = -side * 0.25;
+      const inner = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.045, 4), innerMat);
+      inner.position.set(side * 0.068, 0.155, 0.022);
+      inner.rotation.z = -side * 0.25;
+      g.add(cone, inner);
+    }
+  } else if (accessory === 'ribbon') {
+    const ribMat = new THREE.MeshPhysicalMaterial({ color: accentColor || '#f472b6', roughness: 0.45, sheen: 0.7 });
+    const wingL = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.026, 0.014), ribMat);
+    wingL.position.set(0.028, 0.145, -0.065);
+    wingL.rotation.z = 0.25;
+    const wingR = wingL.clone();
+    wingR.position.x = -0.028;
+    wingR.rotation.z = -0.25;
+    g.add(wingL, wingR);
+  } else if (accessory === 'headband') {
+    const cloth = new THREE.MeshStandardMaterial({ color: accentColor || '#ef4444', roughness: 0.7 });
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.098, 0.026, 18, 1, true), cloth);
+    band.position.set(0, 0.09, 0.0);
+    g.add(band);
+  } else if (accessory === 'kitsune') {
+    const maskMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.3 });
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), maskMat);
+    m.scale.set(1, 0.9, 0.35);
+    m.position.set(0.055, 0.12, 0.065);
+    m.rotation.set(-0.3, 0.4, 0);
+    g.add(m);
+  }
+
+  return g;
+}
+
+function buildStyledHair(hairStyle, hairColor, gender) {
+  if (!hairStyle || hairStyle === 'short') return null;
+  const g = new THREE.Group();
+  const hMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(hairColor || '#1e293b'),
+    roughness: 0.48,
+    metalness: 0.05,
+    sheen: 0.65,
+    sheenRoughness: 0.4
+  });
+
+  if (hairStyle === 'long') {
+    const back = new THREE.Mesh(new THREE.CylinderGeometry(0.096, 0.118, 0.34, 14, 1, true, Math.PI * 0.55, Math.PI * 0.9), hMat);
+    back.position.set(0, -0.04, -0.025);
+    back.material.side = THREE.DoubleSide;
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.104, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), hMat);
+    cap.position.set(0, 0.078, -0.01);
+    g.add(back, cap);
+  } else if (hairStyle === 'ponytail') {
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.28, 10), hMat);
+    tail.position.set(0, 0.02, -0.135);
+    tail.rotation.x = 2.65;
+    g.add(tail);
+  } else if (hairStyle === 'bob') {
+    const bob = new THREE.Mesh(new THREE.CylinderGeometry(0.102, 0.11, 0.17, 14, 1, true, Math.PI * 0.4, Math.PI * 1.2), hMat);
+    bob.position.set(0, 0.035, -0.02);
+    bob.material.side = THREE.DoubleSide;
+    g.add(bob);
+  } else if (hairStyle === 'spiky' && gender !== 'female') {
+    for (let i = 0; i < 6; i++) {
+      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.075, 6), hMat);
+      const ang = (i - 2.5) * 0.35;
+      sp.position.set(Math.sin(ang) * 0.05, 0.16, 0.03 - Math.abs(ang) * 0.04);
+      sp.rotation.set(0.25, 0, -ang * 0.6);
+      g.add(sp);
+    }
+  }
+  return g.children.length > 0 ? g : null;
+}
+
+function buildWorkProp(c) {
+  const g = new THREE.Group();
+  if (c.workAction === 'sweep') {
+    const handle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.012, 0.012, 1.15, 8),
+      new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.7 })
+    );
+    handle.position.set(0, 0.1, 0.02);
+    handle.rotation.x = 0.5;
+    const head = new THREE.Mesh(
+      new THREE.BoxGeometry(0.26, 0.09, 0.08),
+      new THREE.MeshStandardMaterial({ color: 0xca8a04, roughness: 0.9 })
+    );
+    head.position.set(0, -0.42, 0.29);
+    g.add(handle, head);
+  } else if (c.workAction === 'repair') {
+    const wrench = new THREE.Mesh(
+      new THREE.BoxGeometry(0.03, 0.28, 0.02),
+      new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85, roughness: 0.25 })
+    );
+    wrench.position.set(0, 0.12, 0.05);
+    wrench.rotation.x = 0.8;
+    g.add(wrench);
+  } else if (c.carryingParcel) {
+    const box = new THREE.Mesh(
+      new THREE.BoxGeometry(0.28, 0.22, 0.26),
+      new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.82 })
+    );
+    box.position.set(0, 0.02, 0.16);
+    g.add(box);
+  }
+  return g.children.length > 0 ? g : null;
+}
+
+function buildRealisticVehicle(vehicleType, accentColor) {
+  const g = new THREE.Group();
+  const isPoliceCar = vehicleType === 'police_car';
+  const isCar = vehicleType === 'car' || isPoliceCar;
+  const isPoliceBike = vehicleType === 'police_bike';
+  const isBike = vehicleType === 'bike' || isPoliceBike;
+  const isBicycle = vehicleType === 'bicycle';
+
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.88, metalness: 0.05 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.22, metalness: 0.88 });
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x38bdf8,
+    roughness: 0.08,
+    metalness: 0.1,
+    clearcoat: 1.0,
+    transparent: true,
+    opacity: 0.65
+  });
+  const headLightMat = new THREE.MeshStandardMaterial({
+    color: 0xfef9c3,
+    emissive: 0xfef08a,
+    emissiveIntensity: 1.5
+  });
+  const tailLightMat = new THREE.MeshStandardMaterial({
+    color: 0xf87171,
+    emissive: 0xef4444,
+    emissiveIntensity: 1.4
+  });
+
+  if (isCar) {
+    const paintHex = isPoliceCar ? '#f8fafc' : (accentColor || '#38bdf8');
+    const bodyPaint = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(paintHex),
+      roughness: 0.22,
+      metalness: 0.35,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08
+    });
+    const darkTrim = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45, metalness: 0.2 });
+
+    // Lower chassis + sculpted hood + cabin
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(24, 9, 44), bodyPaint);
+    chassis.position.set(0, 7.5, 0);
+    chassis.castShadow = true;
+    chassis.receiveShadow = true;
+    g.add(chassis);
+
+    if (isPoliceCar) {
+      const lowerSide = new THREE.Mesh(new THREE.BoxGeometry(24.3, 4.6, 44.2), darkTrim);
+      lowerSide.position.set(0, 5.4, 0);
+      g.add(lowerSide);
+    }
+
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(20.5, 7.5, 22), bodyPaint);
+    cabin.position.set(0, 15.2, -2);
+    cabin.castShadow = true;
+    g.add(cabin);
+
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(19.2, 6.2, 23.2), glassMat);
+    windshield.position.set(0, 15.2, -2);
+    g.add(windshield);
+
+    for (const sx of [-11.5, 11.5]) {
+      for (const sz of [-13.5, 13.5]) {
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 2.8, 16), tireMat);
+        wheel.rotation.z = Math.PI / 2;
+        wheel.position.set(sx, 4.6, sz);
+        wheel.castShadow = true;
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 3.0, 12), rimMat);
+        hub.rotation.z = Math.PI / 2;
+        hub.position.set(sx, 4.6, sz);
+        g.add(wheel, hub);
+      }
+    }
+
+    for (const sx of [-8, 8]) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.0, 1.0), headLightMat);
+      hl.position.set(sx, 8.2, 22.1);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.0, 1.0), tailLightMat);
+      tl.position.set(sx, 8.2, -22.1);
+      g.add(hl, tl);
+    }
+
+    if (isPoliceCar) {
+      const redMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 1.8 });
+      const blueMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x3b82f6, emissiveIntensity: 1.8 });
+      const barBase = new THREE.Mesh(new THREE.BoxGeometry(13, 1.4, 3.2), darkTrim);
+      barBase.position.set(0, 19.6, -1);
+      const redBeacon = new THREE.Mesh(new THREE.BoxGeometry(5.5, 1.8, 3.0), redMat);
+      redBeacon.position.set(-3.4, 20.4, -1);
+      const blueBeacon = new THREE.Mesh(new THREE.BoxGeometry(5.5, 1.8, 3.0), blueMat);
+      blueBeacon.position.set(3.4, 20.4, -1);
+      g.add(barBase, redBeacon, blueBeacon);
+      g.userData.redBeacon = redBeacon;
+      g.userData.blueBeacon = blueBeacon;
+    }
+  } else if (isBike || isBicycle) {
+    const paintHex = isPoliceBike ? '#f8fafc' : (accentColor || '#38bdf8');
+    const frameMat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(paintHex),
+      roughness: 0.25,
+      metalness: 0.45,
+      clearcoat: 0.9
+    });
+    const rWheel = isBicycle ? 5.2 : 5.6;
+    const tWheel = isBicycle ? 1.2 : 2.5;
+    for (const wz of [-10, 10.5]) {
+      const w = new THREE.Mesh(new THREE.TorusGeometry(rWheel - 1.2, tWheel * 0.55, 10, 20), tireMat);
+      w.rotation.y = Math.PI / 2;
+      w.position.set(0, rWheel, wz);
+      w.castShadow = true;
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(rWheel - 2.3, 0.45, 8, 16), rimMat);
+      rim.rotation.y = Math.PI / 2;
+      rim.position.set(0, rWheel, wz);
+      g.add(w, rim);
+    }
+    const body = new THREE.Mesh(new THREE.BoxGeometry(isBicycle ? 2.2 : 5.5, isBicycle ? 2.4 : 6.0, 20), frameMat);
+    body.position.set(0, isBicycle ? 8.8 : 9.4, 0);
+    body.castShadow = true;
+    const steer = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 10, 8), rimMat);
+    steer.rotation.z = Math.PI / 2;
+    steer.position.set(0, 14.5, 8.2);
+    g.add(body, steer);
+
+    if (isBike) {
+      const hl = new THREE.Mesh(new THREE.SphereGeometry(1.6, 10, 8), headLightMat);
+      hl.position.set(0, 12.2, 11.4);
+      g.add(hl);
+    }
+    if (isPoliceBike) {
+      const redMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 1.8 });
+      const blueMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x3b82f6, emissiveIntensity: 1.8 });
+      const rb = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.0, 2.2), redMat);
+      rb.position.set(-2.4, 15.2, 8.2);
+      const bb = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.0, 2.2), blueMat);
+      bb.position.set(2.4, 15.2, 8.2);
+      g.add(rb, bb);
+      g.userData.redBeacon = rb;
+      g.userData.blueBeacon = bb;
+    }
+  }
+
+  return g;
+}
+
+class CharacterRigInstance {
+  constructor(id, c, engine) {
+    this.id = id;
+    this.engine = engine;
+    this.root = new THREE.Group();
+    this.avatarHolder = new THREE.Group();
+    this.root.add(this.avatarHolder);
+
+    // Selection / self ground indicator halo (subtle high-tech ring, zero blocky avatar!)
+    this.ringMesh = new THREE.Mesh(
+      new THREE.RingGeometry(11.5, 14.0, 28),
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(c.accentColor || '#f472b6'),
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.72
+      })
+    );
+    this.ringMesh.rotation.x = -Math.PI / 2;
+    this.ringMesh.position.y = 0.35;
+    this.ringMesh.visible = false;
+    this.root.add(this.ringMesh);
+
+    // Soft ambient-occlusion shadow disk directly beneath feet
+    this.aoShadow = new THREE.Mesh(
+      new THREE.CircleGeometry(10.5, 18),
+      new THREE.MeshBasicMaterial({ color: 0x040711, transparent: true, opacity: 0.42, depthWrite: false })
+    );
+    this.aoShadow.rotation.x = -Math.PI / 2;
+    this.aoShadow.position.y = 0.2;
+    this.root.add(this.aoShadow);
+
+    this.vehicleMesh = null;
+    this.vehicleType = 'none';
+    this.mixer = null;
+    this.actions = {};
+    this.currentActionKey = '';
+    this.modelGroup = null;
+    this.bones = {};
+    this.morphMeshes = [];
+    this.builtSig = '';
+    this.yaw = dirToYaw(c.dir);
+    this.blinkTimer = 1.5 + Math.random() * 3.5;
+    this.idleLookTimer = 4.0 + Math.random() * 6.0;
+    this.lookAroundUntil = 0;
+    this.gestureUntil = 0;
+    this.gestureType = 'wave';
+    this.lodAccumulator = 0;
+    this.lastSeenMs = 0;
+
+    engine.charactersRoot.add(this.root);
+    this.tryBuildAvatar(c);
+  }
+
+  triggerGesture(kind, durationSec = 2.0, nowSec = 0) {
+    this.gestureType = kind;
+    this.gestureUntil = nowSec + durationSec;
+  }
+
+  tryBuildAvatar(c) {
+    const gender = c.gender === 'male' ? 'male' : 'female';
+    const roleVariant = (c.botGroup === 'civilian' && c.id && c.id.charCodeAt(c.id.length - 1) % 3 === 0) ? 'alt' : 'std';
+    const sig = `${gender}|${c.ageGroup}|${c.outfit}|${c.hairStyle}|${c.hairColor}|${c.accentColor}|${c.accessory}|${c.workAction}|${c.carryingParcel}|${roleVariant}`;
+
+    if (this.builtSig === sig && this.modelGroup) return;
+
+    const baseGltf = humanAssets.getModel(gender, roleVariant);
+    if (!baseGltf) return; // Still streaming GLB
+
+    // Dispose old avatar instance cleanly
+    if (this.modelGroup) {
+      if (this.mixer) this.mixer.stopAllAction();
+      this.avatarHolder.remove(this.modelGroup);
+      this.modelGroup = null;
+      this.mixer = null;
+      this.actions = {};
+      this.currentActionKey = '';
+      this.bones = {};
+      this.morphMeshes = [];
+    }
+
+    this.builtSig = sig;
+    const model = SkeletonUtils.clone(baseGltf.scene);
+    const scale = c.ageGroup === 'kid' ? 18.0 : 23.5;
+    model.scale.setScalar(scale);
+
+    const fabric = getOutfitFabricMaterialProps(c.outfit || 'hoodie', c.accentColor || '#f472b6');
+
+    model.traverse((obj) => {
+      if (obj.isBone) {
+        this.bones[obj.name] = obj;
+      }
+      if (!obj.isMesh) return;
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+
+      if (obj.morphTargetDictionary && obj.morphTargetInfluences) {
+        this.morphMeshes.push(obj);
+      }
+
+      // Toggle built-in RPM headwear/beard to fit user customization & roles
+      if (obj.name === 'Wolf3D_Beard') {
+        const showBeard = gender === 'male' && c.ageGroup !== 'kid' && (c.outfit === 'worker' || c.outfit === 'chef' || c.outfit === 'vendor');
+        obj.visible = showBeard;
+      }
+      if (obj.name === 'Mesh' && obj.material && obj.material.name === 'Wolf3D_Headwear') {
+        // Hide built-in cap when wearing custom accessory cap/hardhat or specific hair
+        obj.visible = (c.accessory === 'none' && gender === 'male' && (c.hairStyle === 'short' || c.outfit === 'hoodie' || c.outfit === 'techwear'));
+      }
+
+      // Apply PBR fabric textures & realistic shading per body surface
+      if (obj.material) {
+        const clonedMat = obj.material.clone();
+        const mName = obj.material.name || obj.name || '';
+        if (mName.includes('Outfit_Top') || mName.includes('Wolf3D_Outfit_Top')) {
+          obj.material = new THREE.MeshPhysicalMaterial({
+            map: fabric.map,
+            normalMap: fabric.normalMap,
+            normalScale: new THREE.Vector2(0.7, 0.7),
+            roughness: fabric.roughness,
+            metalness: 0.04,
+            sheen: fabric.sheen,
+            sheenColor: new THREE.Color(c.accentColor || '#ffffff'),
+            sheenRoughness: 0.55
+          });
+        } else if (mName.includes('Outfit_Bottom')) {
+          clonedMat.color = new THREE.Color(
+            c.outfit === 'police' ? '#0f172a' :
+            c.outfit === 'doctor' ? '#334155' :
+            c.outfit === 'yukata' ? '#1e1b4b' :
+            c.outfit === 'shrine' ? '#dc2626' : '#1e293b'
+          );
+          clonedMat.roughness = 0.78;
+          clonedMat.normalMap = fabric.normalMap;
+          obj.material = clonedMat;
+        } else if (mName.includes('Hair')) {
+          clonedMat.color = new THREE.Color(c.hairColor || '#1e293b');
+          clonedMat.roughness = 0.45;
+          obj.material = clonedMat;
+        } else if (mName.includes('Eye')) {
+          clonedMat.roughness = 0.12;
+          clonedMat.metalness = 0.05;
+          obj.material = clonedMat;
+        } else {
+          clonedMat.roughness = Math.max(0.45, clonedMat.roughness || 0.6);
+          obj.material = clonedMat;
+        }
+      }
+    });
+
+    // Attach hair style variation & head accessories directly to skeletal Head bone
+    const headBone = this.bones.Head;
+    if (headBone) {
+      const accMesh = buildHeadAccessory(c.accessory, c.accentColor);
+      if (accMesh.children.length > 0) headBone.add(accMesh);
+
+      const extraHair = buildStyledHair(c.hairStyle, c.hairColor, gender);
+      if (extraHair) headBone.add(extraHair);
+    }
+
+    // Attach worker prop (broom, wrench, express parcel) to RightHand bone
+    const handBone = this.bones.RightHand;
+    if (handBone) {
+      const prop = buildWorkProp(c);
+      if (prop) handBone.add(prop);
+    }
+
+    this.avatarHolder.add(model);
+    this.modelGroup = model;
+    this.mixer = new THREE.AnimationMixer(model);
+
+    // Pre-bind available clips
+    this.syncActions(gender);
+  }
+
+  syncActions(gender) {
+    if (!this.mixer) return;
+    for (const key of ['idle', 'idle_look', 'walk', 'run', 'jump', 'talk', 'wave', 'dance']) {
+      if (!this.actions[key]) {
+        const clip = humanAssets.getClip(gender, key);
+        if (clip) {
+          this.actions[key] = this.mixer.clipAction(clip);
+        }
+      }
+    }
+  }
+
+  fadeTo(key, fadeDur = 0.22, timeScale = 1.0, loopOnce = false) {
+    const next = this.actions[key];
+    if (!next) return false;
+    if (this.currentActionKey === key) {
+      next.setEffectiveTimeScale(timeScale);
+      return true;
+    }
+
+    const prev = this.actions[this.currentActionKey];
+    next.enabled = true;
+    next.setEffectiveTimeScale(timeScale);
+    next.setEffectiveWeight(1.0);
+    if (loopOnce) {
+      next.setLoop(THREE.LoopOnce, 1);
+      next.clampWhenFinished = true;
+    } else {
+      next.setLoop(THREE.LoopRepeat, Infinity);
+    }
+    next.reset().play();
+    if (prev && prev !== next) {
+      prev.crossFadeTo(next, fadeDur, true);
+    }
+    this.currentActionKey = key;
+    return true;
+  }
+
+  update(c, dt, timeSec, isSelf, isSelected, distToCam, groundY, activeEmote, opts = {}) {
+    this.lastSeenMs = performance.now();
+    const isPreview = Boolean(opts.isPreview);
+
+    // LOD distance visibility culling
+    if (!isPreview && !isSelf && distToCam > 1180) {
+      this.root.visible = false;
+      return;
+    }
+    this.root.visible = true;
+
+    this.tryBuildAvatar(c);
+    const gender = c.gender === 'male' ? 'male' : 'female';
+    this.syncActions(gender);
+
+    // Position & smooth yaw turning
+    const wx = opts.worldX !== undefined ? opts.worldX : (c.x || 0);
+    const wz = opts.worldZ !== undefined ? opts.worldZ : (c.y || 0);
+    const wy = (opts.groundY !== undefined ? opts.groundY : groundY) + (c.jumpY || 0);
+    this.root.position.set(wx, wy, wz);
+
     const targetYaw = opts.yawOverride !== undefined ? opts.yawOverride : dirToYaw(c.dir);
     if (opts.yawOverride !== undefined) {
-      c._yaw = targetYaw;
-    } else if (typeof c._yaw !== 'number') {
-      c._yaw = targetYaw;
+      this.yaw = targetYaw;
     } else {
-      const diff = Math.atan2(Math.sin(targetYaw - c._yaw), Math.cos(targetYaw - c._yaw));
-      c._yaw += diff * 0.22;
+      const diff = Math.atan2(Math.sin(targetYaw - this.yaw), Math.cos(targetYaw - this.yaw));
+      this.yaw += diff * Math.min(1, dt * 12);
     }
-    const yaw = c._yaw;
-    const cosY = Math.cos(yaw);
-    const sinY = Math.sin(yaw);
+    this.root.rotation.y = this.yaw;
 
-    const cx = opts.worldX !== undefined ? opts.worldX : c.x;
-    const cz = opts.worldZ !== undefined ? opts.worldZ : c.y;
-    const bodyBaseY = groundY + bob - seatDrop;
-
-    function vPart(mesh, lx, ly, lz, sx, sy, sz, color, extra = {}) {
-      const wx = cx + lx * cosY + lz * sinY;
-      const wz = cz - lx * sinY + lz * cosY;
-      const wy = groundY + ly;
-      gl3d.drawMesh(mesh, {
-        x: wx,
-        y: wy,
-        z: wz,
-        rx: extra.rx || 0,
-        ry: yaw + (extra.ry || 0),
-        rz: extra.rz || 0,
-        sx,
-        sy,
-        sz,
-        color,
-        emissive: extra.emissive,
-        emissiveIntensity: extra.emissiveIntensity,
-        spec: extra.spec !== undefined ? extra.spec : 0.25,
-        alpha: extra.alpha,
-        noDepthWrite: extra.noDepthWrite
-      });
+    // Selection / self ground indicator ring
+    if (opts.hideRings) {
+      this.ringMesh.visible = false;
+      this.aoShadow.visible = false;
+    } else {
+      this.aoShadow.visible = true;
+      this.aoShadow.position.y = -(c.jumpY || 0) + 0.2;
+      this.ringMesh.visible = isSelf || isSelected;
+      if (this.ringMesh.visible) {
+        this.ringMesh.material.color.set(isSelected ? '#fde047' : (c.accentColor || '#f472b6'));
+        this.ringMesh.material.opacity = isSelected ? 0.92 : 0.65;
+      }
     }
 
-    const isKid = c.ageGroup === 'kid';
-    const isFemale = c.gender === 'female';
-    const kY = isKid ? 0.72 : 1.0;
-    const kXZ = isKid ? 0.78 : 1.0;
-
-    function part(mesh, lx, ly, lz, sx, sy, sz, color, extra = {}) {
-      const sLx = lx * kXZ;
-      const sLz = lz * kXZ;
-      const wx = cx + sLx * cosY + sLz * sinY;
-      const wz = cz - sLx * sinY + sLz * cosY;
-      const wy = bodyBaseY + ly * kY;
-      gl3d.drawMesh(mesh, {
-        x: wx,
-        y: wy,
-        z: wz,
-        rx: extra.rx || 0,
-        ry: yaw + (extra.ry || 0),
-        rz: extra.rz || 0,
-        sx: sx * kXZ,
-        sy: sy * kY,
-        sz: sz * kXZ,
-        color,
-        emissive: extra.emissive,
-        emissiveIntensity: extra.emissiveIntensity,
-        spec: extra.spec !== undefined ? extra.spec : 0.14,
-        alpha: extra.alpha,
-        noDepthWrite: extra.noDepthWrite
-      });
+    // Vehicle attachment
+    const isSitting = Boolean(c.sittingOn);
+    const desiredVehicle = !isSitting && c.vehicle && c.vehicle !== 'none' ? c.vehicle : 'none';
+    if (this.vehicleType !== desiredVehicle) {
+      if (this.vehicleMesh) {
+        this.root.remove(this.vehicleMesh);
+        this.vehicleMesh = null;
+      }
+      this.vehicleType = desiredVehicle;
+      if (desiredVehicle !== 'none') {
+        this.vehicleMesh = buildRealisticVehicle(desiredVehicle, c.accentColor);
+        this.root.add(this.vehicleMesh);
+      }
     }
 
-    // Draw 3D Vehicle if riding/driving
+    if (this.vehicleMesh) {
+      // Flashing red/blue siren beacons on police cruisers & interceptors
+      const rb = this.vehicleMesh.userData.redBeacon;
+      const bb = this.vehicleMesh.userData.blueBeacon;
+      if (rb && bb) {
+        const flashRed = Math.sin(timeSec * 14) > 0;
+        rb.material.emissiveIntensity = flashRed ? 3.2 : 0.25;
+        bb.material.emissiveIntensity = flashRed ? 0.25 : 3.2;
+      }
+    }
+
+    // Determine human avatar elevation & animation clip
+    const isCar = desiredVehicle === 'car' || desiredVehicle === 'police_car';
+    const isBike = desiredVehicle === 'bike' || desiredVehicle === 'police_bike' || desiredVehicle === 'bicycle';
+
     if (isCar) {
-      const isPol = vehicle === 'police_car';
-      const bodyCol = isPol ? '#0f172a' : c.accentColor || '#38bdf8';
-      const topCol = isPol ? '#f8fafc' : bodyCol;
-      // 4 Wheels
-      for (const wx of [-13.5, 13.5]) {
-        for (const wz of [-14, 14]) {
-          vPart('cylinder', wx, 5.0, wz, 10, 4.5, 10, '#0f172a', { rz: Math.PI / 2, spec: 0.2 });
-          vPart('cylinder', wx + (wx > 0 ? 0.5 : -0.5), 5.0, wz, 5.2, 4.2, 5.2, '#cbd5e1', { rz: Math.PI / 2, spec: 0.6 });
+      this.avatarHolder.position.set(0, 3.0, -3.5);
+    } else if (isBike) {
+      this.avatarHolder.position.set(0, 6.2, -1.5);
+    } else if (isSitting) {
+      this.avatarHolder.position.set(0, -1.5, 0);
+    } else {
+      this.avatarHolder.position.set(0, 0, 0);
+    }
+
+    // Skeletal Animation State Selection
+    let wantAnim = 'idle';
+    let animSpeed = 1.0;
+    let loopOnce = false;
+
+    if ((c.jumpY || 0) > 1.0 && !isSitting && desiredVehicle === 'none') {
+      wantAnim = this.actions.jump ? 'jump' : 'run';
+      loopOnce = false;
+    } else if (isSitting || isCar || isBike) {
+      wantAnim = 'idle';
+    } else if (c.moving) {
+      if (c.sprinting && this.actions.run) {
+        wantAnim = 'run';
+        animSpeed = 1.08;
+      } else {
+        wantAnim = this.actions.walk ? 'walk' : 'idle';
+        animSpeed = 1.05;
+      }
+    } else if (activeEmote && (timeSec * 1000 - activeEmote.startedAtMs < 2400)) {
+      if (activeEmote.emote === 'music' || activeEmote.emote === 'sakura' || activeEmote.emote === 'joy') {
+        wantAnim = this.actions.dance ? 'dance' : 'wave';
+      } else {
+        wantAnim = this.actions.wave ? 'wave' : (this.actions.talk ? 'talk' : 'idle');
+      }
+    } else if (timeSec < this.gestureUntil) {
+      wantAnim = this.actions[this.gestureType] ? this.gestureType : 'talk';
+    } else if (c.typing) {
+      wantAnim = this.actions.talk ? 'talk' : 'idle';
+    } else {
+      // Natural idle breathing + occasional look-around variation
+      this.idleLookTimer -= dt;
+      if (this.idleLookTimer <= 0) {
+        this.lookAroundUntil = timeSec + 3.2;
+        this.idleLookTimer = 8.0 + Math.random() * 6.0;
+      }
+      if (timeSec < this.lookAroundUntil && this.actions.idle_look) {
+        wantAnim = 'idle_look';
+      }
+    }
+
+    if (!this.actions[wantAnim]) wantAnim = 'idle';
+    this.fadeTo(wantAnim, 0.22, animSpeed, loopOnce);
+
+    // LOD Mixer Update
+    if (this.mixer) {
+      if (isPreview || isSelf || distToCam < 540) {
+        this.mixer.update(dt);
+        if (this.modelGroup) {
+          this.modelGroup.traverse((o) => { if (o.isMesh) o.castShadow = !isPreview; });
+        }
+      } else {
+        this.lodAccumulator += dt;
+        if (this.lodAccumulator >= 0.05) {
+          this.mixer.update(this.lodAccumulator);
+          this.lodAccumulator = 0;
+        }
+        if (this.modelGroup) {
+          this.modelGroup.traverse((o) => { if (o.isMesh) o.castShadow = false; });
         }
       }
-      // Chassis & Hood/Trunk
-      vPart('box', 0, 10.5, 0, 26, 9.5, 44, bodyCol, { spec: 0.45 });
-      if (isPol) {
-        // White Japanese Keisatsucho upper door & hood panel
-        vPart('box', 0, 14.5, 1.5, 26.4, 5.5, 28, '#f8fafc', { spec: 0.45 });
-      }
-      // Cabin & Windshields
-      vPart('box', 0, 19.5, -2.0, 22, 9.5, 22, topCol, { alpha: 0.42, spec: 0.6 });
-      vPart('box', 0, 24.0, -2.0, 21.5, 1.8, 21.5, topCol, { spec: 0.45 });
-      // Headlights & Taillights
-      vPart('box', -8.5, 11.0, 22.2, 5.5, 3.2, 1.0, '#fef08a', { emissive: '#fef08a', emissiveIntensity: 0.9 });
-      vPart('box', 8.5, 11.0, 22.2, 5.5, 3.2, 1.0, '#fef08a', { emissive: '#fef08a', emissiveIntensity: 0.9 });
-      vPart('box', -8.5, 11.0, -22.2, 5.5, 3.0, 1.0, '#ef4444', { emissive: '#ef4444', emissiveIntensity: 0.75 });
-      vPart('box', 8.5, 11.0, -22.2, 5.5, 3.0, 1.0, '#ef4444', { emissive: '#ef4444', emissiveIntensity: 0.75 });
-      if (isPol) {
-        // Flashing Police Lightbar
-        const flash = Math.sin(timeSec * 12) > 0;
-        vPart('box', -4.2, 26.2, -2.0, 6.5, 3.0, 4.5, '#ef4444', { emissive: '#ef4444', emissiveIntensity: flash ? 1.1 : 0.25 });
-        vPart('box', 4.2, 26.2, -2.0, 6.5, 3.0, 4.5, '#3b82f6', { emissive: '#3b82f6', emissiveIntensity: flash ? 0.25 : 1.1 });
-      }
-    } else if (isBike) {
-      const isPol = vehicle === 'police_bike';
-      const fairingCol = isPol ? '#f8fafc' : c.accentColor || '#f43f5e';
-      // 2 Motorcycle wheels
-      vPart('cylinder', 0, 5.5, 13.5, 11, 3.5, 11, '#0f172a', { rz: Math.PI / 2 });
-      vPart('cylinder', 0, 5.5, -13.5, 11, 3.5, 11, '#0f172a', { rz: Math.PI / 2 });
-      // Frame, engine & fairing
-      vPart('box', 0, 10.5, 0, 6.5, 7.5, 24, '#334155', { spec: 0.4 });
-      vPart('box', 0, 13.5, 6.5, 8.2, 6.5, 12, fairingCol, { spec: 0.5 });
-      vPart('box', 0, 16.5, 11.5, 14, 2.2, 2.5, '#cbd5e1');
-      vPart('sphere', 0, 14.5, 13.5, 4.5, 4.5, 3.5, '#fef08a', { emissive: '#fef08a', emissiveIntensity: 0.9 });
-      if (isPol) {
-        const flash = Math.sin(timeSec * 12) > 0;
-        vPart('cylinder', -3.5, 22, -13, 2, 12, 2, '#cbd5e1');
-        vPart('sphere', -3.5, 28, -13, 4.5, 4.5, 4.5, '#ef4444', { emissive: '#ef4444', emissiveIntensity: flash ? 1.1 : 0.3 });
-      }
-    } else if (isBicycle) {
-      const frameCol = c.accentColor || '#38bdf8';
-      // 2 Bicycle wheels
-      vPart('cylinder', 0, 5.2, 11.5, 10.5, 1.8, 10.5, '#0f172a', { rz: Math.PI / 2 });
-      vPart('cylinder', 0, 5.2, -11.5, 10.5, 1.8, 10.5, '#0f172a', { rz: Math.PI / 2 });
-      // Frame, handlebars & front basket
-      vPart('box', 0, 10.2, 0, 2.2, 2.4, 22, frameCol, { spec: 0.4 });
-      vPart('box', 0, 14.2, 9.5, 2.2, 9.0, 2.2, frameCol);
-      vPart('box', 0, 18.2, 9.5, 13, 1.8, 2.0, '#cbd5e1');
-      vPart('box', 0, 14.8, 13.0, 7.5, 5.0, 5.5, '#d97706');
     }
 
-    // Selection or self ground ring
-    if (!opts.hideRings) {
-      if (isSelected) {
-        gl3d.drawMesh('ring', {
-          x: cx, y: groundY + 0.45, z: cz,
-          sx: 18, sy: 1, sz: 18,
-          color: '#38bdf8', emissive: '#38bdf8', emissiveIntensity: 0.75,
-          alpha: 0.9, noDepthWrite: true
-        });
-      } else if (isSelf) {
-        gl3d.drawMesh('ring', {
-          x: cx, y: groundY + 0.42, z: cz,
-          sx: 16, sy: 1, sz: 16,
-          color: '#f472b6', emissive: '#f472b6', emissiveIntensity: 0.65,
-          alpha: 0.7, noDepthWrite: true
-        });
+    // Post-mixer procedural bone polish: seated knee bend & sweeping/repairing gestures
+    if ((isSitting || isCar || isBike) && this.bones.LeftUpLeg && this.bones.RightUpLeg) {
+      this.bones.LeftUpLeg.rotation.x = -1.38;
+      this.bones.RightUpLeg.rotation.x = -1.38;
+      if (this.bones.LeftLeg) this.bones.LeftLeg.rotation.x = 1.42;
+      if (this.bones.RightLeg) this.bones.RightLeg.rotation.x = 1.42;
+      if (this.bones.Hips) this.bones.Hips.position.y *= 0.65;
+      if (isBike && this.bones.LeftArm && this.bones.RightArm) {
+        this.bones.LeftArm.rotation.x = -0.85;
+        this.bones.RightArm.rotation.x = -0.85;
       }
     }
 
-    // Soft ground shadow
-    gl3d.drawMesh('cylinder', {
-      x: cx, y: groundY + 0.3, z: cz,
-      sx: 22, sy: 0.3, sz: 22,
-      color: '#000000', alpha: 0.34, noDepthWrite: true
-    });
-
-    // Legs / feet
-    const legColor = c.outfit === 'yukata' || c.outfit === 'shrine' ? '#f8fafc' : '#1e293b';
-    if (!isSitting) {
-      const legSwing = stride * 0.55;
-      part('box', -3.6, 5.5, Math.sin(legSwing) * 2.5, 4.8, 10, 5.5, legColor, { rx: legSwing });
-      part('box', 3.6, 5.5, -Math.sin(legSwing) * 2.5, 4.8, 10, 5.5, legColor, { rx: -legSwing });
-      // Shoes
-      part('box', -3.6, 1.3, Math.sin(legSwing) * 3.5 + 1.0, 5.2, 2.8, 7.2, '#0f172a', { rx: legSwing * 0.5 });
-      part('box', 3.6, 1.3, -Math.sin(legSwing) * 3.5 + 1.0, 5.2, 2.8, 7.2, '#0f172a', { rx: -legSwing * 0.5 });
-    } else {
-      // Bent sitting legs
-      part('box', -3.8, 6.2, 4.0, 4.8, 5.0, 9.0, legColor);
-      part('box', 3.8, 6.2, 4.0, 4.8, 5.0, 9.0, legColor);
-      part('box', -3.8, 3.0, 7.6, 4.8, 5.0, 4.5, '#0f172a');
-      part('box', 3.8, 3.0, 7.6, 4.8, 5.0, 4.5, '#0f172a');
+    if (c.isNpc && !c.moving && (c.workAction === 'sweep' || c.workAction === 'repair') && this.bones.RightArm) {
+      this.bones.RightArm.rotation.x = -0.65 + Math.sin(timeSec * 5.0) * 0.35;
     }
 
-    // Torso / Outfit
-    const outfitPrimary = {
-      hoodie: c.accentColor || '#f472b6',
-      seifuku: '#1e3a8a',
-      yukata: c.accentColor || '#fb7185',
-      techwear: '#0f172a',
-      cafe: '#78350f',
-      shrine: '#dc2626',
-      chef: '#f8fafc',
-      police: '#172554',
-      doctor: '#f8fafc',
-      vendor: '#b45309',
-      parcel: '#1e293b',
-      ranger: '#065f46',
-      worker: '#1e293b'
-    }[c.outfit] || c.accentColor || '#f472b6';
-
-    const torsoW = isFemale ? 14.5 : 16.5;
-
-    if (c.outfit === 'shrine') {
-      // White top + wide crimson hakama skirt
-      part('box', 0, 20.5, 0, 15.5, 9, 10, '#f8fafc');
-      part('cylinder', 0, 12.5, 0, 18.5, 11, 13, '#dc2626');
-    } else if (c.outfit === 'yukata') {
-      part('cylinder', 0, 17, 0, 17, 16, 12, outfitPrimary);
-      // Gold obi sash
-      part('cylinder', 0, 14.5, 0, 17.8, 4.2, 12.6, '#fbbf24');
-      // Collar wrap
-      part('box', 0, 22.5, 4.5, 7, 5, 2.5, '#fde68a');
-    } else {
-      part('box', 0, 17.5, 0, torsoW, 15, 10.5, outfitPrimary);
-      if (isFemale && (c.outfit === 'hoodie' || c.outfit === 'cafe' || c.outfit === 'seifuku')) {
-        part('cylinder', 0, 10.2, 0, 17.2, 4.5, 12, outfitPrimary);
+    // Subtle upper-body look-around / turn anticipation + natural eye blinking & smile morphs
+    if (this.morphMeshes.length > 0 && (isPreview || isSelf || distToCam < 480)) {
+      this.blinkTimer -= dt;
+      let blinkVal = 0.0;
+      if (this.blinkTimer <= 0) {
+        blinkVal = 1.0 - Math.abs(this.blinkTimer + 0.08) / 0.08;
+        blinkVal = Math.max(0, Math.min(1, blinkVal));
+        if (this.blinkTimer < -0.16) {
+          this.blinkTimer = 3.2 + Math.random() * 3.8;
+        }
       }
 
-      // Kid school randoseru backpack
-      if (isKid) {
-        part('box', 0, 18.5, -7.2, 11.5, 12, 5.2, c.accentColor || '#ef4444', { spec: 0.25 });
+      const smileTarget = (activeEmote && (activeEmote.emote === 'heart' || activeEmote.emote === 'laugh')) ? 0.72 : 0.22;
+      const mouthTalk = c.typing ? (Math.sin(timeSec * 12) * 0.25 + 0.25) : 0.0;
+
+      for (const m of this.morphMeshes) {
+        const dict = m.morphTargetDictionary;
+        const inf = m.morphTargetInfluences;
+        if (dict.eyesClosed !== undefined) inf[dict.eyesClosed] = blinkVal;
+        if (dict.mouthSmile !== undefined) inf[dict.mouthSmile] = smileTarget;
+        if (dict.mouthOpen !== undefined) inf[dict.mouthOpen] = mouthTalk;
       }
-
-      if (c.outfit === 'hoodie') {
-        // Hood folded behind neck
-        part('sphere', 0, 24.5, -5.2, 12, 6.5, 8, outfitPrimary);
-        part('box', 0, 14, 5.4, 9, 5, 1.5, '#f8fafc', { alpha: 0.28 });
-      } else if (c.outfit === 'seifuku') {
-        part('box', 0, 22.5, 4.6, 12, 4.5, 2.5, '#f8fafc');
-        part('box', 0, 19.5, 5.7, 3.2, 6, 1.4, c.accentColor || '#ef4444');
-        // Pleated skirt hem
-        part('cylinder', 0, 10.5, 0, 17.5, 4.5, 12, '#1e3a8a');
-      } else if (c.outfit === 'techwear') {
-        part('box', 0, 18.5, 5.4, 15, 2.8, 1.4, c.accentColor || '#38bdf8', {
-          emissive: c.accentColor || '#38bdf8', emissiveIntensity: 0.65
-        });
-        part('cylinder', 0, 25.5, -1, 12.5, 4, 10.5, '#1e293b');
-      } else if (c.outfit === 'cafe') {
-        // White Kissaten apron
-        part('box', 0, 15.5, 5.4, 12.5, 11.5, 1.5, '#f8fafc');
-      } else if (c.outfit === 'chef') {
-        part('box', 0, 15.5, 5.4, 12.5, 10, 1.5, c.accentColor || '#fb7185');
-      } else if (c.outfit === 'police') {
-        // Utility belt, chest badge & shoulder radio
-        part('box', 0, 11.5, 0, 16.8, 2.5, 11.2, '#0f172a');
-        part('box', -4.2, 20.5, 5.5, 3.2, 3.2, 1.0, '#fbbf24', { emissive: '#f59e0b', emissiveIntensity: 0.35, spec: 0.7 });
-        part('box', 6.5, 23.5, 2.5, 2.6, 4.0, 2.6, '#38bdf8', { emissive: '#38bdf8', emissiveIntensity: 0.4 });
-      } else if (c.outfit === 'doctor') {
-        // Teal scrubs V-neck + red cross badge + stethoscope around neck
-        part('box', 0, 21.5, 4.8, 6, 6.5, 2.0, '#0d9488');
-        part('box', -4.2, 19.5, 5.5, 3.2, 1.2, 0.8, '#ef4444');
-        part('box', -4.2, 19.5, 5.5, 1.2, 3.2, 0.8, '#ef4444');
-        part('cylinder', 0, 24.8, 1.2, 11.5, 1.8, 10.8, '#334155', { spec: 0.4 });
-      } else if (c.outfit === 'vendor') {
-        // Happi coat trim & waist apron
-        part('box', 0, 15.0, 5.4, 13.0, 10.5, 1.5, '#fef3c7');
-        part('box', 0, 22.5, 5.3, 4.5, 5.5, 1.5, c.accentColor || '#f59e0b');
-      } else if (c.outfit === 'parcel') {
-        // Courier high-vis amber vest stripe & belt
-        part('box', 0, 18.0, 5.4, 16.4, 3.2, 1.4, '#eab308', { emissive: '#ca8a04', emissiveIntensity: 0.25 });
-        part('box', 0, 18.0, -5.4, 16.4, 3.2, 1.4, '#eab308');
-      } else if (c.outfit === 'ranger') {
-        // Park Inspector sash & gold emblem
-        part('box', 0, 18.2, 5.4, 16.2, 2.6, 1.4, '#34d399', { emissive: '#10b981', emissiveIntensity: 0.25 });
-        part('box', 4.0, 21.0, 5.5, 3.0, 3.0, 1.0, '#fde047');
-      } else if (c.outfit === 'worker') {
-        // High-visibility safety vest with reflective stripes
-        const vestCol = c.accentColor || '#f59e0b';
-        part('box', 0, 18.0, 0, torsoW + 0.8, 12.5, 11.2, vestCol);
-        part('box', 0, 15.0, 5.8, torsoW + 1.0, 2.0, 0.8, '#e2e8f0', { emissive: '#e2e8f0', emissiveIntensity: 0.25 });
-        part('box', 0, 15.0, -5.8, torsoW + 1.0, 2.0, 0.8, '#e2e8f0');
-      }
-    }
-
-    // Swinging 3D Arms
-    const holdingBox = Boolean(c.carryingParcel || c.outfit === 'parcel');
-    const armSwing = isSitting ? -0.35 : holdingBox ? -0.55 : -stride * 0.55;
-    const armCol = c.outfit === 'shrine' ? '#f8fafc' : outfitPrimary;
-    part('box', -10.2, 17.5, Math.sin(armSwing) * 2.5, 4.2, 12, 4.5, armCol, { rx: armSwing, rz: 0.08 });
-    part('box', 10.2, 17.5, (holdingBox ? Math.sin(armSwing) : -Math.sin(armSwing)) * 2.5, 4.2, 12, 4.5, armCol, {
-      rx: holdingBox ? armSwing : -armSwing,
-      rz: -0.08
-    });
-    // Hands
-    part('sphere', -10.5, 11.2, Math.sin(armSwing) * 4.5, 4, 4, 4, '#fde2c8');
-    part('sphere', 10.5, 11.2, (holdingBox ? Math.sin(armSwing) : -Math.sin(armSwing)) * 4.5, 4, 4, 4, '#fde2c8');
-
-    // Held 3D parcel box for Parcel Service
-    if (holdingBox) {
-      part('box', 0, 15.5, 9.8, 12, 9.5, 10, '#d97706', { spec: 0.1 });
-      part('box', 0, 15.5, 9.8, 12.3, 1.8, 10.3, '#fef3c7');
-    }
-
-    // Animated 3D Worker Tools (Street Sweeper Broom / Technician Wrench)
-    if (c.workAction === 'sweep') {
-      const sweepAng = Math.sin(timeSec * 8 + (c.x || 0)) * 0.4;
-      part('cylinder', 10.5, 11.5, 6.5, 2.0, 26, 2.0, '#b45309', { rx: 0.55, rz: sweepAng });
-      part('box', 10.5 + sweepAng * 8, 2.5, 13.5, 10.5, 4.2, 4.2, '#fde047', { ry: sweepAng });
-    } else if (c.workAction === 'repair') {
-      const workAng = !isMoving ? Math.sin(timeSec * 9 + (c.x || 0)) * 0.45 : 0;
-      part('box', 11.2, 13.5, 6.2, 2.2, 11, 2.2, '#cbd5e1', { rx: 1.1 + workAng, spec: 0.7 });
-      part('box', 11.2, 15.5, 10.5, 4.8, 3.5, 3.5, '#94a3b8', { rx: workAng, spec: 0.7 });
-    }
-
-    // Held vending drink in right hand
-    if (c.itemBadge) {
-      part('cylinder', 11.5, 12.5, 3.5, 4, 6.5, 4, '#38bdf8', {
-        emissive: '#38bdf8', emissiveIntensity: 0.35, spec: 0.5
-      });
-    }
-
-    // Head
-    part('sphere', 0, 32.5, 0, 19.5, 18.5, 18.5, '#fde2c8', { spec: 0.08 });
-
-    // Eyes & Blush on front (+Z) face
-    part('sphere', -3.6, 32.2, 8.7, 2.5, 3.1, 1.6, '#0f172a', { spec: 0.5 });
-    part('sphere', 3.6, 32.2, 8.7, 2.5, 3.1, 1.6, '#0f172a', { spec: 0.5 });
-    part('sphere', -5.7, 29.8, 8.2, 3.2, 1.6, 1.2, '#f472b6', { alpha: 0.65 });
-    part('sphere', 5.7, 29.8, 8.2, 3.2, 1.6, 1.2, '#f472b6', { alpha: 0.65 });
-
-    // 3D Hairstyles
-    const hairCol = c.hairColor || '#1e293b';
-    // Base top hair crown
-    part('sphere', 0, 35.8, -1.0, 20.8, 15, 20.5, hairCol, { spec: 0.2 });
-
-    if (c.hairStyle === 'long') {
-      // Flowing back hair & side framing locks
-      part('box', 0, 26.5, -6.5, 20, 19, 8, hairCol, { spec: 0.2 });
-      part('box', -8.8, 29.5, 3.2, 3.6, 12, 4.5, hairCol, { spec: 0.2 });
-      part('box', 8.8, 29.5, 3.2, 3.6, 12, 4.5, hairCol, { spec: 0.2 });
-    } else if (c.hairStyle === 'bob') {
-      part('box', 0, 30.8, -5.8, 20.6, 11, 8.5, hairCol, { spec: 0.2 });
-      part('box', -8.8, 30.8, 2.6, 3.8, 10, 5.5, hairCol, { spec: 0.2 });
-      part('box', 8.8, 30.8, 2.6, 3.8, 10, 5.5, hairCol, { spec: 0.2 });
-    } else if (c.hairStyle === 'spiky') {
-      const spikes = [
-        { x: 0, y: 44.5, z: 0, rx: 0, rz: 0, s: 7, h: 10 },
-        { x: -6.5, y: 42.5, z: 1, rx: 0.2, rz: 0.55, s: 6.5, h: 9.5 },
-        { x: 6.5, y: 42.5, z: 1, rx: 0.2, rz: -0.55, s: 6.5, h: 9.5 },
-        { x: -4.5, y: 41.5, z: -5.5, rx: -0.5, rz: 0.35, s: 6.5, h: 9 },
-        { x: 4.5, y: 41.5, z: -5.5, rx: -0.5, rz: -0.35, s: 6.5, h: 9 },
-        { x: 0, y: 40.5, z: 6.5, rx: 0.65, rz: 0, s: 6, h: 8 }
-      ];
-      for (const sp of spikes) {
-        part('cone', sp.x, sp.y, sp.z, sp.s, sp.h, sp.s, hairCol, { rx: sp.rx, rz: sp.rz, spec: 0.2 });
-      }
-    } else if (c.hairStyle === 'ponytail') {
-      // Back hair tie + flowing tail
-      part('sphere', 0, 35.5, -10.5, 5, 5, 5, c.accentColor || '#f472b6');
-      part('cone', 0, 29.5, -13.5, 7.5, 16, 7.5, hairCol, { rx: 2.75, spec: 0.2 });
-    }
-
-    // 3D Accessories
-    if (c.accessory === 'headphones') {
-      const hpCol = c.accentColor || '#38bdf8';
-      part('box', 0, 42.8, 0, 18.5, 2.5, 3.2, hpCol, { emissive: hpCol, emissiveIntensity: 0.35, spec: 0.5 });
-      part('box', -10.2, 38.2, 0, 2.5, 9, 3.2, hpCol, { spec: 0.5 });
-      part('box', 10.2, 38.2, 0, 2.5, 9, 3.2, hpCol, { spec: 0.5 });
-      part('cylinder', -10.8, 33.2, 0, 5.5, 4, 7.2, '#0f172a', { rz: Math.PI / 2, spec: 0.4 });
-      part('cylinder', 10.8, 33.2, 0, 5.5, 4, 7.2, '#0f172a', { rz: Math.PI / 2, spec: 0.4 });
-    } else if (c.accessory === 'glasses') {
-      part('box', -3.8, 32.3, 9.7, 5.8, 3.8, 1.0, '#e2e8f0', { spec: 0.7 });
-      part('box', 3.8, 32.3, 9.7, 5.8, 3.8, 1.0, '#e2e8f0', { spec: 0.7 });
-      part('box', 0, 32.5, 9.7, 2.4, 1.0, 1.0, '#e2e8f0');
-    } else if (c.accessory === 'catears') {
-      part('cone', -6.2, 43.2, 1.2, 6.2, 8.2, 5.2, hairCol, { rz: 0.24 });
-      part('cone', 6.2, 43.2, 1.2, 6.2, 8.2, 5.2, hairCol, { rz: -0.24 });
-      part('cone', -6.0, 42.6, 2.4, 3.4, 5.0, 2.5, '#f472b6', { rz: 0.24 });
-      part('cone', 6.0, 42.6, 2.4, 3.4, 5.0, 2.5, '#f472b6', { rz: -0.24 });
-    } else if (c.accessory === 'kitsune') {
-      part('sphere', 7.2, 39.8, 5.5, 8.5, 7.2, 4.2, '#f8fafc', { ry: 0.45, rz: -0.25, spec: 0.3 });
-      part('cone', 5.2, 43.6, 5.5, 3.2, 4.2, 2.8, '#f8fafc', { ry: 0.45, rz: 0.1 });
-      part('cone', 9.2, 43.0, 4.2, 3.2, 4.2, 2.8, '#f8fafc', { ry: 0.45, rz: -0.4 });
-      part('box', 7.2, 39.8, 7.6, 4.5, 1.5, 0.8, '#ef4444', { ry: 0.45, rz: -0.25 });
-    } else if (c.accessory === 'headband') {
-      part('cylinder', 0, 36.8, 0.2, 20.6, 2.6, 19.6, '#f8fafc');
-    } else if (c.accessory === 'ribbon') {
-      part('box', -2.6, 43.2, -1, 5.2, 3.2, 2.4, '#ef4444', { rz: 0.25 });
-      part('box', 2.6, 43.2, -1, 5.2, 3.2, 2.4, '#ef4444', { rz: -0.25 });
-      part('sphere', 0, 43.2, -0.5, 3.2, 3.2, 3.2, '#dc2626');
-    } else if (c.accessory === 'police_cap') {
-      // Japanese Koban peaked police cap + gold emblem
-      part('cylinder', 0, 41.2, 0, 21.5, 5.2, 21.5, '#172554', { spec: 0.35 });
-      part('box', 0, 38.8, 9.2, 15.5, 1.6, 6.2, '#0f172a', { spec: 0.6 });
-      part('sphere', 0, 42.2, 10.5, 3.4, 3.4, 1.5, '#fbbf24', { emissive: '#f59e0b', emissiveIntensity: 0.4 });
-    } else if (c.accessory === 'parcel_cap') {
-      // Courier delivery cap
-      part('sphere', 0, 39.2, -0.5, 20.6, 10, 20.6, '#1e293b', { spec: 0.25 });
-      part('box', 0, 38.6, 9.2, 14.5, 1.6, 6.5, '#eab308', { spec: 0.3 });
-    } else if (c.accessory === 'hardhat') {
-      // Yellow safety helmet for sweepers & technicians
-      part('sphere', 0, 39.8, -0.2, 21.8, 12, 21.8, '#facc15', { spec: 0.45 });
-      part('cylinder', 0, 37.6, 0.8, 22.8, 2.0, 23.6, '#eab308', { spec: 0.4 });
     }
   }
 
-  function formatNpcBadge(c) {
-    if (!c.isNpc) return c.name;
-    const icons = {
-      police: c.vehicle && c.vehicle !== 'none' ? '🚓' : '👮',
-      doctor: '🩺',
-      vendor: '🍢',
-      market_vendor: c.sellItem || '🛒',
-      parcel: '📦',
-      ranger: '🌿',
-      sweeper: '🧹',
-      technician: '🔧',
-      kid: '🧒',
-      civilian: '🧑',
-      chef: '🍜',
-      shrine: '⛩️',
-      arcade: '🎮',
-      driver: '🚕',
-      rider: '🏍️',
-      cyclist: '🚲'
-    };
-    const icon = icons[c.roleType] || '';
-    const tag = c.role || 'NPC';
-    return `${icon ? icon + ' ' : ''}${c.name} [${tag}]`;
+  dispose() {
+    if (this.mixer) this.mixer.stopAllAction();
+    this.engine.charactersRoot.remove(this.root);
+  }
+}
+
+const engineRigMaps = new WeakMap();
+
+function getRigMap(engine) {
+  let map = engineRigMaps.get(engine);
+  if (!map) {
+    map = new Map();
+    engineRigMaps.set(engine, map);
+  }
+  return map;
+}
+
+function dirToYaw(dir) {
+  if (dir === 'right') return Math.PI / 2;
+  if (dir === 'up') return Math.PI;
+  if (dir === 'left') return -Math.PI / 2;
+  return 0;
+}
+
+export function drawCharacter(engine, c, timeSec, isSelf, isSelected, opts = {}) {
+  humanAssets.ensureLoaded();
+  const map = getRigMap(engine);
+  const key = c.id || 'preview';
+  let inst = map.get(key);
+  if (!inst) {
+    inst = new CharacterRigInstance(key, c, engine);
+    map.set(key, inst);
   }
 
-  function drawCharacterOverlay(ctx, projFeet, projHead, c, isSelf, bubbles, activeEmote, nowMs) {
-    if (!projHead || !projHead.visible) return;
+  const dt = opts.dt !== undefined ? opts.dt : 0.016;
+  const distToCam = opts.distToCam !== undefined ? opts.distToCam : 0;
+  const groundY = opts.groundY !== undefined
+    ? opts.groundY
+    : (window.WorldRenderer ? window.WorldRenderer.getGroundHeight(c.x, c.y) : 0);
 
-    const cx = projHead.x;
-    const footX = projFeet ? projFeet.x : cx;
-    const footY = projFeet ? projFeet.y : projHead.y + 44;
+  const activeEmote = opts.activeEmote || null;
+  inst.update(c, dt, timeSec, isSelf, isSelected, distToCam, groundY, activeEmote, opts);
+}
 
-    // Nameplate below feet
-    const displayName = formatNpcBadge(c);
+export function triggerCharacterGesture(engine, entityId, gesture = 'wave', durationSec = 2.0) {
+  const inst = getRigMap(engine).get(entityId);
+  if (inst) {
+    inst.triggerGesture(gesture, durationSec, performance.now() / 1000);
+  }
+}
+
+export function pruneStaleCharacters(engine, activeIdsSet) {
+  const map = getRigMap(engine);
+  for (const [id, inst] of map) {
+    if (id !== 'preview' && !activeIdsSet.has(id)) {
+      inst.dispose();
+      map.delete(id);
+    }
+  }
+}
+
+function drawRoundedRect(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+function formatNpcBadge(c) {
+  if (!c.isNpc) return c.name;
+  const icons = {
+    police: c.vehicle && c.vehicle !== 'none' ? '🚓' : '👮',
+    doctor: '🩺',
+    vendor: '🍢',
+    market_vendor: c.sellItem || '🛒',
+    parcel: '📦',
+    ranger: '🌿',
+    sweeper: '🧹',
+    technician: '🔧',
+    kid: '🧒',
+    civilian: '🧑',
+    chef: '🍜',
+    shrine: '⛩️',
+    arcade: '🎮',
+    driver: '🚕',
+    rider: '🏍️',
+    cyclist: '🚲'
+  };
+  const icon = icons[c.roleType] || '';
+  const tag = c.role || 'NPC';
+  return `${icon ? icon + ' ' : ''}${c.name} [${tag}]`;
+}
+
+export function drawCharacterOverlay(ctx, projFeet, projHead, c, isSelf, bubbles, activeEmote, nowMs) {
+  if (!projHead || !projHead.visible) return;
+
+  const cx = projHead.x;
+  const footX = projFeet ? projFeet.x : cx;
+  const footY = projFeet ? projFeet.y : projHead.y + 44;
+
+  const displayName = formatNpcBadge(c);
+  ctx.save();
+  ctx.font = '600 11px "Segoe UI", sans-serif';
+  const nameW = ctx.measureText(displayName).width + 14;
+  const ny = footY + 14;
+  const npcPillColors = {
+    police: 'rgba(14, 116, 144, 0.92)',
+    doctor: 'rgba(5, 150, 105, 0.92)',
+    vendor: 'rgba(217, 119, 6, 0.92)',
+    parcel: 'rgba(202, 138, 4, 0.92)',
+    ranger: 'rgba(16, 185, 129, 0.9)'
+  };
+  ctx.fillStyle = isSelf
+    ? 'rgba(244, 114, 182, 0.92)'
+    : c.isNpc
+    ? npcPillColors[c.roleType] || 'rgba(245, 158, 11, 0.88)'
+    : 'rgba(15, 23, 42, 0.82)';
+  drawRoundedRect(ctx, footX - nameW / 2, ny - 9, nameW, 18, 9);
+  ctx.fill();
+  ctx.fillStyle = isSelf ? '#0f172a' : '#f8fafc';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(displayName, footX, ny);
+
+  if (c.status) {
+    ctx.font = '500 9.5px "Segoe UI", sans-serif';
+    ctx.fillStyle = 'rgba(203, 213, 225, 0.95)';
+    ctx.fillText(c.status, footX, ny + 15);
+  }
+
+  if (c.itemBadge) {
+    ctx.font = '15px sans-serif';
+    ctx.fillText(c.itemBadge, cx + 22, (projHead.y + footY) * 0.5);
+  }
+  ctx.restore();
+
+  let baseY = projHead.y - 12;
+
+  if (c.typing) {
     ctx.save();
-    ctx.font = '600 11px "Segoe UI", sans-serif';
-    const nameW = ctx.measureText(displayName).width + 14;
-    const ny = footY + 14;
-    const npcPillColors = {
-      police: 'rgba(14, 116, 144, 0.92)',
-      doctor: 'rgba(5, 150, 105, 0.92)',
-      vendor: 'rgba(217, 119, 6, 0.92)',
-      parcel: 'rgba(202, 138, 4, 0.92)',
-      ranger: 'rgba(16, 185, 129, 0.9)'
-    };
-    ctx.fillStyle = isSelf
-      ? 'rgba(244, 114, 182, 0.92)'
-      : c.isNpc
-      ? npcPillColors[c.roleType] || 'rgba(245, 158, 11, 0.88)'
-      : 'rgba(15, 23, 42, 0.82)';
-    drawRoundedRect(ctx, footX - nameW / 2, ny - 9, nameW, 18, 9);
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
+    drawRoundedRect(ctx, cx - 20, baseY - 24, 40, 22, 11);
     ctx.fill();
-    ctx.fillStyle = isSelf ? '#0f172a' : '#f8fafc';
+    for (let i = 0; i < 3; i++) {
+      const pulse = Math.sin(nowMs / 160 - i * 0.9) * 2;
+      ctx.fillStyle = '#475569';
+      ctx.beginPath();
+      ctx.arc(cx - 8 + i * 8, baseY - 13 + pulse, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    baseY -= 28;
+  }
+
+  if (activeEmote && nowMs - activeEmote.startedAt < 2400) {
+    const t = (nowMs - activeEmote.startedAt) / 2400;
+    const lift = t * 28;
+    const alpha = t < 0.75 ? 1 : 1 - (t - 0.75) / 0.25;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = '24px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(EMOTE_ICONS[activeEmote.emote] || '✨', cx, baseY - 8 - lift);
+    ctx.restore();
+  }
+
+  if (!bubbles || bubbles.length === 0) return;
+
+  ctx.save();
+  ctx.font = '500 12px "Segoe UI", "Yu Gothic", sans-serif';
+  let offsetY = baseY;
+
+  for (let idx = bubbles.length - 1; idx >= 0; idx--) {
+    const b = bubbles[idx];
+    const age = nowMs - b.createdAt;
+    if (age > 7500) continue;
+    const alpha = age > 6200 ? Math.max(0, 1 - (age - 6200) / 1300) : 1;
+
+    const lines = wrapText(ctx, b.text, 175);
+    const lineH = 16;
+    const boxW = Math.min(200, Math.max(54, ...lines.map((l) => ctx.measureText(l).width)) + 20);
+    const boxH = lines.length * lineH + 12;
+
+    ctx.globalAlpha = alpha;
+    const bx = cx - boxW / 2;
+    const by = offsetY - boxH;
+
+    ctx.fillStyle = b.isWhisper ? 'rgba(109, 40, 217, 0.94)' : 'rgba(255, 255, 255, 0.96)';
+    drawRoundedRect(ctx, bx, by, boxW, boxH, 10);
+    ctx.fill();
+
+    ctx.strokeStyle = b.isWhisper ? '#c4b5fd' : 'rgba(15, 23, 42, 0.22)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    if (idx === bubbles.length - 1) {
+      ctx.fillStyle = b.isWhisper ? 'rgba(109, 40, 217, 0.94)' : 'rgba(255, 255, 255, 0.96)';
+      ctx.beginPath();
+      ctx.moveTo(cx - 5, offsetY);
+      ctx.lineTo(cx + 5, offsetY);
+      ctx.lineTo(cx, offsetY + 6);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.fillStyle = b.isWhisper ? '#f5f3ff' : '#0f172a';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(displayName, footX, ny);
-
-    if (c.status) {
-      ctx.font = '500 9.5px "Segoe UI", sans-serif';
-      ctx.fillStyle = 'rgba(203, 213, 225, 0.95)';
-      ctx.fillText(c.status, footX, ny + 15);
+    for (let li = 0; li < lines.length; li++) {
+      ctx.fillText(lines[li], cx, by + 8 + li * lineH + lineH / 2 - 2);
     }
 
-    // Held item emoji badge beside character
-    if (c.itemBadge) {
-      ctx.font = '15px sans-serif';
-      ctx.fillText(c.itemBadge, cx + 22, (projHead.y + footY) * 0.5);
-    }
-    ctx.restore();
-
-    let baseY = projHead.y - 12;
-
-    // Typing indicator bubble
-    if (c.typing) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
-      drawRoundedRect(ctx, cx - 20, baseY - 24, 40, 22, 11);
-      ctx.fill();
-      for (let i = 0; i < 3; i++) {
-        const pulse = Math.sin(nowMs / 160 - i * 0.9) * 2;
-        ctx.fillStyle = '#475569';
-        ctx.beginPath();
-        ctx.arc(cx - 8 + i * 8, baseY - 13 + pulse, 2.3, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-      baseY -= 28;
-    }
-
-    // Active floating emote
-    if (activeEmote && nowMs - activeEmote.startedAt < 2400) {
-      const t = (nowMs - activeEmote.startedAt) / 2400;
-      const lift = t * 28;
-      const alpha = t < 0.75 ? 1 : 1 - (t - 0.75) / 0.25;
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.font = '24px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(EMOTE_ICONS[activeEmote.emote] || '✨', cx, baseY - 8 - lift);
-      ctx.restore();
-    }
-
-    // Stacked floating speech bubbles
-    if (!bubbles || bubbles.length === 0) return;
-
-    ctx.save();
-    ctx.font = '500 12px "Segoe UI", "Yu Gothic", sans-serif';
-    let offsetY = baseY;
-
-    for (let idx = bubbles.length - 1; idx >= 0; idx--) {
-      const b = bubbles[idx];
-      const age = nowMs - b.createdAt;
-      if (age > 7500) continue;
-      const alpha = age > 6200 ? Math.max(0, 1 - (age - 6200) / 1300) : 1;
-
-      const lines = wrapText(ctx, b.text, 175);
-      const lineH = 16;
-      const boxW = Math.min(200, Math.max(54, ...lines.map((l) => ctx.measureText(l).width)) + 20);
-      const boxH = lines.length * lineH + 12;
-
-      ctx.globalAlpha = alpha;
-      const bx = cx - boxW / 2;
-      const by = offsetY - boxH;
-
-      ctx.fillStyle = b.isWhisper ? 'rgba(109, 40, 217, 0.94)' : 'rgba(255, 255, 255, 0.96)';
-      drawRoundedRect(ctx, bx, by, boxW, boxH, 10);
-      ctx.fill();
-
-      ctx.strokeStyle = b.isWhisper ? '#c4b5fd' : 'rgba(15, 23, 42, 0.22)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
-      if (idx === bubbles.length - 1) {
-        ctx.fillStyle = b.isWhisper ? 'rgba(109, 40, 217, 0.94)' : 'rgba(255, 255, 255, 0.96)';
-        ctx.beginPath();
-        ctx.moveTo(cx - 5, offsetY);
-        ctx.lineTo(cx + 5, offsetY);
-        ctx.lineTo(cx, offsetY + 6);
-        ctx.closePath();
-        ctx.fill();
-      }
-
-      ctx.fillStyle = b.isWhisper ? '#f5f3ff' : '#0f172a';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      for (let li = 0; li < lines.length; li++) {
-        ctx.fillText(lines[li], cx, by + 8 + li * lineH + lineH / 2 - 2);
-      }
-
-      offsetY = by - 6;
-    }
-    ctx.restore();
+    offsetY = by - 6;
   }
+  ctx.restore();
+}
 
-  function wrapText(ctx, text, maxWidth) {
-    const words = text.split(/\s+/);
-    const lines = [];
-    let current = '';
+function wrapText(ctx, text, maxWidth) {
+  const words = text.split(/\s+/);
+  const lines = [];
+  let current = '';
 
-    for (const word of words) {
-      const test = current ? current + ' ' + word : word;
-      if (ctx.measureText(test).width <= maxWidth) {
-        current = test;
-      } else {
-        if (current) lines.push(current);
-        if (ctx.measureText(word).width > maxWidth) {
-          let slice = '';
-          for (const ch of word) {
-            if (ctx.measureText(slice + ch).width > maxWidth) {
-              lines.push(slice);
-              slice = ch;
-            } else {
-              slice += ch;
-            }
+  for (const word of words) {
+    const test = current ? current + ' ' + word : word;
+    if (ctx.measureText(test).width <= maxWidth) {
+      current = test;
+    } else {
+      if (current) lines.push(current);
+      if (ctx.measureText(word).width > maxWidth) {
+        let slice = '';
+        for (const ch of word) {
+          if (ctx.measureText(slice + ch).width > maxWidth) {
+            lines.push(slice);
+            slice = ch;
+          } else {
+            slice += ch;
           }
-          current = slice;
-        } else {
-          current = word;
         }
+        current = slice;
+      } else {
+        current = word;
       }
     }
-    if (current) lines.push(current);
-    return lines.slice(0, 4);
   }
+  if (current) lines.push(current);
+  return lines.slice(0, 4);
+}
 
-  root.CharacterRenderer = {
-    drawCharacter,
-    drawCharacterOverlay,
-    EMOTE_ICONS
-  };
-})(window);
+window.CharacterRenderer = {
+  drawCharacter,
+  drawCharacterOverlay,
+  triggerCharacterGesture,
+  pruneStaleCharacters,
+  humanAssets,
+  EMOTE_ICONS
+};

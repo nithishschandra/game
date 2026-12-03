@@ -7,6 +7,7 @@ const WorldData = require('./lib/world-data');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const LIB_DIR = path.join(__dirname, 'lib');
+const THREE_DIR = path.join(__dirname, 'node_modules', 'three');
 const PROXIMITY_RADIUS = 520;
 const MAX_CHAT_LEN = 240;
 const MAX_NAME_LEN = 18;
@@ -15,9 +16,17 @@ const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
+  '.bin': 'application/octet-stream',
+  '.wasm': 'application/wasm',
   '.ico': 'image/x-icon'
 };
 
@@ -856,6 +865,28 @@ function createGameServer(options = {}) {
           return;
         }
         res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+        res.end(content);
+      });
+      return;
+    }
+
+    // Serve local Three.js & addons modules cleanly without external CDN dependency
+    if (urlPath.startsWith('/vendor/three/')) {
+      const relThree = urlPath.slice('/vendor/three/'.length);
+      const resolvedThree = path.resolve(THREE_DIR, relThree);
+      if (!resolvedThree.startsWith(THREE_DIR)) {
+        res.writeHead(403);
+        res.end('Forbidden');
+        return;
+      }
+      fs.readFile(resolvedThree, (err, content) => {
+        if (err) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Not Found');
+          return;
+        }
+        const ext = path.extname(resolvedThree).toLowerCase();
+        res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
         res.end(content);
       });
       return;

@@ -701,6 +701,13 @@ kbd {
   filter: brightness(1.08);
 }
 
+@media (max-width: 1080px) {
+  #minimapWrap {
+    right: 14px;
+    bottom: 344px;
+  }
+}
+
 @media (max-width: 780px) {
   #minimapWrap,
   .controls-hint {
