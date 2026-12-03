@@ -180,6 +180,7 @@ class CitySceneController {
     this.petals = [];
     this.petalInstanced = null;
     this.walkRing = null;
+    this.accidentZones = new Map();
 
     this.buildStaticWorld();
   }
@@ -819,6 +820,16 @@ class CitySceneController {
         bell.position.set(spot.x, base + 34, spot.y);
         g.add(bell);
         this.interactMeshes.set(spot.id, { highlightMat: bellMat, defaultHex: '#facc15' });
+      } else if (spot.type === 'repair') {
+        const bayMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45, metalness: 0.7 });
+        const padMat = new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x10b981, emissiveIntensity: 0.55, roughness: 0.35 });
+        this.glowMaterials.push({ mat: padMat, base: 0.55, minDay: 0.28 });
+        this.addBox(g, spot.x, base + 1.5, spot.y, 58, 3, 46, padMat, false, true);
+        this.addBox(g, spot.x - 24, base + 18, spot.y - 18, 12, 36, 12, bayMat, true, true);
+        this.addBox(g, spot.x - 24, base + 24, spot.y - 11.4, 8, 14, 1.2, screenMat, false, false);
+        const archTop = this.addBox(g, spot.x, base + 37, spot.y - 18, 56, 5, 10, bayMat, true, true);
+        archTop.castShadow = true;
+        this.interactMeshes.set(spot.id, { highlightMat: padMat, defaultHex: '#10b981' });
       }
       root.add(g);
     }
@@ -982,7 +993,58 @@ class CitySceneController {
     dyn.add(this.walkRing);
   }
 
-  update(dt, timeSec, themeName, camX, camZ, occupiedSeats, nearestSpotId, walkTarget) {
+  syncAccidentZones(timeSec, accidents) {
+    const dyn = this.engine.dynamicWorldRoot;
+    const activeIds = new Set();
+    if (accidents && typeof accidents.forEach === 'function') {
+      accidents.forEach((acc, id) => {
+        if (!acc || !acc.location) return;
+        activeIds.add(id);
+        let entry = this.accidentZones.get(id);
+        if (!entry) {
+          const g = new THREE.Group();
+          const gy = getGroundHeight(acc.location.x, acc.location.y);
+          const ringMat = new THREE.MeshBasicMaterial({
+            color: acc.severity === 'CRITICAL' ? 0xef4444 : 0xf59e0b,
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.65
+          });
+          const ring = new THREE.Mesh(new THREE.RingGeometry(24, 32, 24), ringMat);
+          ring.rotation.x = -Math.PI / 2;
+          ring.position.y = 0.55;
+          g.add(ring);
+          const coneMat = new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 0.55, roughness: 0.4 });
+          const stripMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, emissive: 0xffffff, emissiveIntensity: 0.4 });
+          for (let i = 0; i < 4; i++) {
+            const ang = (i * Math.PI) / 2 + 0.4;
+            const cx = Math.cos(ang) * 24;
+            const cz = Math.sin(ang) * 24;
+            const cone = new THREE.Mesh(new THREE.ConeGeometry(3.6, 11, 8), coneMat);
+            cone.position.set(cx, 5.5, cz);
+            const band = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.7, 2.2, 8), stripMat);
+            band.position.set(cx, 6.2, cz);
+            g.add(cone, band);
+          }
+          g.position.set(acc.location.x, gy, acc.location.y);
+          dyn.add(g);
+          entry = { group: g, ring, ringMat };
+          this.accidentZones.set(id, entry);
+        }
+        const pulse = 1 + Math.sin(timeSec * 7.5) * 0.14;
+        entry.ring.scale.set(pulse, pulse, 1);
+        entry.ringMat.opacity = 0.45 + 0.35 * Math.abs(Math.sin(timeSec * 6));
+      });
+    }
+    for (const [id, entry] of this.accidentZones.entries()) {
+      if (!activeIds.has(id)) {
+        dyn.remove(entry.group);
+        this.accidentZones.delete(id);
+      }
+    }
+  }
+
+  update(dt, timeSec, themeName, camX, camZ, occupiedSeats, nearestSpotId, walkTarget, accidents) {
     const theme = getThemeEnv(themeName);
 
     if (this.lastTheme !== themeName) {
@@ -1100,6 +1162,9 @@ class CitySceneController {
       this.petalInstanced.setMatrixAt(i, m4);
     }
     this.petalInstanced.instanceMatrix.needsUpdate = true;
+
+    // Dynamic accident hazard markers
+    this.syncAccidentZones(timeSec, accidents);
   }
 }
 
@@ -1114,9 +1179,9 @@ export function ensureCityScene(engine) {
   return ctrl;
 }
 
-export function drawWorld(engine, dt, timeSec, themeName, camX, camZ, occupiedSeats, nearestSpotId, walkTarget) {
+export function drawWorld(engine, dt, timeSec, themeName, camX, camZ, occupiedSeats, nearestSpotId, walkTarget, accidents) {
   const ctrl = ensureCityScene(engine);
-  ctrl.update(dt, timeSec, themeName, camX, camZ, occupiedSeats, nearestSpotId, walkTarget);
+  ctrl.update(dt, timeSec, themeName, camX, camZ, occupiedSeats, nearestSpotId, walkTarget, accidents);
 }
 
 export function drawInteractablePromptOverlay(ctx, proj, spot, timeSec) {

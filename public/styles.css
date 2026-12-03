@@ -179,6 +179,109 @@ body {
   padding-left: 9px;
 }
 
+/* Traffic, Speedometer, Wanted & Vehicle Health Pill */
+.traffic-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--glass);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.speed-badge { color: #f8fafc; font-variant-numeric: tabular-nums; }
+.speed-badge.over-limit { color: #fca5a5; }
+.speed-badge.warning-limit { color: #fde047; }
+.speed-badge small { font-size: 10px; color: var(--muted); font-weight: 500; }
+
+.limit-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 2px solid #ef4444;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.wanted-badge { letter-spacing: 1px; font-size: 13px; color: #94a3b8; }
+.wanted-badge.active { color: #fbbf24; text-shadow: 0 0 8px rgba(251, 191, 36, 0.7); }
+.wanted-badge.high { color: #f87171; animation: wantedPulse 0.85s infinite alternate; }
+
+@keyframes wantedPulse {
+  from { text-shadow: 0 0 6px rgba(239, 68, 68, 0.7); transform: scale(1); }
+  to { text-shadow: 0 0 14px rgba(59, 130, 246, 0.95); transform: scale(1.06); }
+}
+
+.fines-badge {
+  color: #fda4af;
+  border-left: 1px solid var(--glass-border);
+  padding-left: 7px;
+}
+
+.veh-hp-badge {
+  color: #6ee7b7;
+  border-left: 1px solid var(--glass-border);
+  padding-left: 7px;
+}
+.veh-hp-badge.damaged { color: #fbbf24; }
+.veh-hp-badge.critical { color: #f87171; }
+
+.mini-hud-btn {
+  background: rgba(56, 189, 248, 0.22);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #e0f2fe;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.mini-hud-btn:hover { background: rgba(56, 189, 248, 0.38); }
+
+#policeNoticeBanner {
+  position: absolute;
+  top: 118px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 9px 18px;
+  border-color: rgba(239, 68, 68, 0.75);
+  background: rgba(15, 23, 42, 0.92);
+  box-shadow: 0 0 24px rgba(239, 68, 68, 0.32);
+  z-index: 26;
+  max-width: 90vw;
+  text-align: center;
+}
+.police-notice-title { font-size: 12px; font-weight: 800; color: #fca5a5; text-transform: uppercase; letter-spacing: 0.06em; }
+.police-notice-msg { font-size: 13px; color: #f8fafc; margin-top: 2px; }
+
+#arrestModal {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 22px 28px;
+  border-color: rgba(248, 113, 113, 0.8);
+  background: rgba(15, 23, 42, 0.96);
+  text-align: center;
+  z-index: 40;
+  min-width: 300px;
+  max-width: 420px;
+}
+.arrest-badge { font-size: 12px; font-weight: 800; letter-spacing: 0.1em; color: #f87171; margin-bottom: 6px; }
+#arrestModal h2 { margin: 0 0 8px; font-size: 18px; color: #f8fafc; }
+#arrestModal p { margin: 0 0 12px; font-size: 13px; color: var(--muted); }
+.arrest-timer { font-size: 15px; font-weight: 700; color: #fbbf24; }
+
 #ruleToast {
   position: absolute;
   top: 72px;

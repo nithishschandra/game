@@ -34,11 +34,23 @@
           <span id="civicScoreBadge" class="civic-score">⚖️ 100 pts</span>
         </div>
 
+        <div id="trafficHudPill" class="hud-pill traffic-pill" title="Speedometer, road limit, wanted level &amp; vehicle health">
+          <span id="speedBadge" class="speed-badge">0 <small>km/h</small></span>
+          <span id="roadLimitBadge" class="limit-badge">50</span>
+          <span id="wantedStarsBadge" class="wanted-badge level-0" title="Wanted Level">☆☆☆☆☆</span>
+          <span id="finesBadge" class="fines-badge hidden" title="Unpaid traffic fines">¥0</span>
+          <span id="vehHpBadge" class="veh-hp-badge hidden" title="Vehicle structural integrity">🔧 100%</span>
+          <button id="payFinesBtn" class="mini-hud-btn hidden" title="Pay unpaid fines">Pay</button>
+          <button id="repairVehBtn" class="mini-hud-btn hidden" title="Emergency tow &amp; repair">Fix</button>
+        </div>
+
         <select id="vehicleSelect" class="hud-select" title="Choose your ride">
           <option value="none">🚶 On Foot</option>
           <option value="bicycle">🚲 Bicycle</option>
           <option value="bike">🏍️ Motorbike</option>
           <option value="car">🚗 City Car</option>
+          <option value="bus">🚌 City Bus</option>
+          <option value="truck">🚚 Delivery Truck</option>
           <option value="police_car">🚓 Police Car</option>
           <option value="police_bike">🚨 Police Bike</option>
         </select>
@@ -59,6 +71,18 @@
     </header>
 
     <div id="ruleToast" class="glass-panel hidden"></div>
+
+    <div id="policeNoticeBanner" class="glass-panel hidden">
+      <div class="police-notice-title" id="policeNoticeTitle">🚨 Police Alert</div>
+      <div class="police-notice-msg" id="policeNoticeMsg"></div>
+    </div>
+
+    <div id="arrestModal" class="glass-panel hidden">
+      <div class="arrest-badge">🚔 UNDER ARREST / ARRESTED</div>
+      <h2 id="arrestOfficerTitle">Detained by City Police</h2>
+      <p id="arrestDetails">Serving detention &amp; processing traffic offences...</p>
+      <div id="arrestTimer" class="arrest-timer">Releasing soon...</div>
+    </div>
 
     <aside id="rulesDrawer" class="glass-panel hidden">
       <div class="panel-header">

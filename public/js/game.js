@@ -71,6 +71,20 @@
   const ruleToast = document.getElementById('ruleToast');
   const signalBadge = document.getElementById('signalBadge');
   const civicScoreBadge = document.getElementById('civicScoreBadge');
+  const speedBadge = document.getElementById('speedBadge');
+  const roadLimitBadge = document.getElementById('roadLimitBadge');
+  const wantedStarsBadge = document.getElementById('wantedStarsBadge');
+  const finesBadge = document.getElementById('finesBadge');
+  const vehHpBadge = document.getElementById('vehHpBadge');
+  const payFinesBtn = document.getElementById('payFinesBtn');
+  const repairVehBtn = document.getElementById('repairVehBtn');
+  const policeNoticeBanner = document.getElementById('policeNoticeBanner');
+  const policeNoticeTitle = document.getElementById('policeNoticeTitle');
+  const policeNoticeMsg = document.getElementById('policeNoticeMsg');
+  const arrestModal = document.getElementById('arrestModal');
+  const arrestOfficerTitle = document.getElementById('arrestOfficerTitle');
+  const arrestDetails = document.getElementById('arrestDetails');
+  const arrestTimerEl = document.getElementById('arrestTimer');
 
   const playerCard = document.getElementById('playerCard');
   const cardPlayerName = document.getElementById('cardPlayerName');
@@ -100,6 +114,7 @@
   const occupiedSeats = new Map(); // seatId -> playerId
   const speechBubbles = new Map(); // entityId -> Array<{ text, createdAt, isWhisper }>
   const activeEmotes = new Map(); // entityId -> { emote, startedAt }
+  const accidents = new Map(); // accidentId -> accident payload
   const chatLog = []; // stored chat entries
 
   let activeChannel = 'nearby';
@@ -112,7 +127,20 @@
   let isTyping = false;
   let civicScore = 100;
   let cityRules = CITY_RULES || [];
+  let trafficConfig = window.WorldData.TRAFFIC_CONFIG || null;
   let ruleToastTimer = null;
+  let policeNoticeTimer = null;
+  let arrestUntilMs = 0;
+  let lastTelemetry = {
+    speedKmh: 0,
+    speedLimitKmh: 50,
+    wantedLevel: 0,
+    finesOwed: 0,
+    walletYen: 25000,
+    vehicleHealth: 100,
+    vehicleMaxHealth: 100,
+    vehicleDamage: {}
+  };
 
   const camera = { x: 580, y: 540, zoom: 1.0, orbitYaw: 0.0, orbitPitch: 0.0 };
   let isDraggingOrbit = false;
@@ -280,6 +308,10 @@
         if (Array.isArray(msg.rules)) {
           cityRules = msg.rules;
         }
+        if (msg.trafficConfig) {
+          trafficConfig = msg.trafficConfig;
+        }
+        accidents.clear();
         for (const [seatId, pid] of Object.entries(msg.occupiedSeats || {})) {
           occupiedSeats.set(seatId, pid);
         }
@@ -296,6 +328,12 @@
         if (me) {
           camera.x = me.x;
           camera.y = me.y;
+          lastTelemetry.wantedLevel = me.wantedLevel || 0;
+          lastTelemetry.finesOwed = me.finesOwed || 0;
+          lastTelemetry.walletYen = typeof me.walletYen === 'number' ? me.walletYen : 25000;
+          lastTelemetry.vehicleHealth = typeof me.vehicleHealth === 'number' ? me.vehicleHealth : 100;
+          lastTelemetry.vehicleMaxHealth = me.vehicleMaxHealth || 100;
+          lastTelemetry.vehicleDamage = me.vehicleDamage || {};
         }
 
         if (Array.isArray(msg.history)) {
@@ -307,6 +345,7 @@
         appendSystemMessage('Welcome to YoruMachi! Walk with WASD or click, obey crosswalk signals, and press [E] near service users.');
         refreshCitizensUI();
         refreshRulesUI();
+        updateTrafficHud();
         break;
       }
 
@@ -408,6 +447,139 @@
           npc.targetY = nUpdate.y;
           npc.dir = nUpdate.dir;
           npc.moving = Boolean(nUpdate.moving);
+          npc.aiState = nUpdate.aiState || npc.aiState;
+          npc.sirensActive = Boolean(nUpdate.sirensActive);
+        }
+        break;
+      }
+
+      case 'traffic_telemetry': {
+        lastTelemetry = { ...lastTelemetry, ...msg };
+        const me = players.get(selfId);
+        if (me) {
+          me.wantedLevel = msg.wantedLevel || 0;
+          me.finesOwed = msg.finesOwed || 0;
+          me.walletYen = msg.walletYen;
+          me.vehicleHealth = msg.vehicleHealth;
+          me.vehicleMaxHealth = msg.vehicleMaxHealth;
+          me.vehicleDamage = msg.vehicleDamage || {};
+          me.arrested = Boolean(msg.arrested);
+        }
+        updateTrafficHud();
+        break;
+      }
+
+      case 'violation_event': {
+        if (typeof msg.wantedLevel === 'number') lastTelemetry.wantedLevel = msg.wantedLevel;
+        if (typeof msg.finesOwed === 'number') lastTelemetry.finesOwed = msg.finesOwed;
+        const v = msg.violation || {};
+        const fineText = v.fineAmount ? ` (¥${v.fineAmount})` : '';
+        showRuleToast(`⚠️ ${msg.message}${fineText}`, 'violation');
+        appendSystemMessage(`⚠️ TRAFFIC VIOLATION [${v.category || 'TRAFFIC'}]: ${msg.message}${fineText}`, msg.timestamp);
+        window.GameAudio.playVending();
+        updateTrafficHud();
+        break;
+      }
+
+      case 'wanted_update': {
+        const target = players.get(msg.id);
+        if (target) {
+          target.wantedLevel = msg.wantedLevel || 0;
+        }
+        if (msg.id === selfId) {
+          lastTelemetry.wantedLevel = msg.wantedLevel || 0;
+          if (typeof msg.finesOwed === 'number') lastTelemetry.finesOwed = msg.finesOwed;
+          if (typeof msg.walletYen === 'number') lastTelemetry.walletYen = msg.walletYen;
+          updateTrafficHud();
+          if (msg.wantedLevel > (msg.prevLevel || 0)) {
+            showPoliceNotice(`Wanted Level ★${msg.wantedLevel}`, `City Police alerted: ${msg.reason || 'Traffic offence'}`);
+          } else if (msg.wantedLevel === 0 && (msg.prevLevel || 0) > 0) {
+            showPoliceNotice('Wanted Cleared', msg.reason || 'No longer pursued by police', 3200);
+          }
+        }
+        break;
+      }
+
+      case 'police_notice': {
+        if (typeof msg.wantedLevel === 'number') lastTelemetry.wantedLevel = msg.wantedLevel;
+        if (typeof msg.finesOwed === 'number') lastTelemetry.finesOwed = msg.finesOwed;
+        if (typeof msg.walletYen === 'number') lastTelemetry.walletYen = msg.walletYen;
+        const titleMap = {
+          pull_over: `🚓 ${msg.officerName || 'City Police'} — PULL OVER`,
+          pursuit: `🚨 POLICE PURSUIT — ${msg.officerName || 'Officer'}`,
+          victim_clear: `🛡️ ${msg.officerName || 'Police Officer'}`,
+          fine_settled: `💳 Fines Settled`,
+          escaped: `🚓 Pursuit Evaded`,
+          service_complete: `🔧 Auto Service Complete`
+        };
+        showPoliceNotice(titleMap[msg.kind] || '🚨 Police Notice', msg.message, 5200);
+        appendSystemMessage(`[Police] ${msg.message}`, msg.timestamp);
+        updateTrafficHud();
+        break;
+      }
+
+      case 'accident_event': {
+        const acc = msg.accident;
+        if (acc && acc.accidentId) {
+          accidents.set(acc.accidentId, acc);
+          appendSystemMessage(
+            `💥 ${acc.severity} ACCIDENT (${acc.impactSpeedKmh} km/h)${acc.responsibleName ? ` — Fault: ${acc.responsibleName}` : ''}`,
+            acc.timestamp
+          );
+          showRuleToast(`💥 ${acc.severity} Vehicle Collision (${acc.impactSpeedKmh} km/h)`, 'violation');
+        }
+        break;
+      }
+
+      case 'accident_cleared': {
+        if (msg.accidentId) accidents.delete(msg.accidentId);
+        break;
+      }
+
+      case 'emergency_dispatch': {
+        appendSystemMessage(`🚑 DISPATCH: ${msg.message}`, Date.now());
+        showPoliceNotice('🚑 Emergency Medical Dispatch', msg.message, 4600);
+        break;
+      }
+
+      case 'vehicle_damage': {
+        const target = players.get(msg.id);
+        if (target) {
+          target.vehicleHealth = msg.health;
+          target.vehicleMaxHealth = msg.maxHealth;
+          target.vehicleDamage = msg.damage || {};
+        }
+        if (msg.id === selfId) {
+          lastTelemetry.vehicleHealth = msg.health;
+          lastTelemetry.vehicleMaxHealth = msg.maxHealth;
+          lastTelemetry.vehicleDamage = msg.damage || {};
+          updateTrafficHud();
+        }
+        break;
+      }
+
+      case 'arrest_state': {
+        const targetId = msg.id || selfId;
+        const target = players.get(targetId);
+        if (target) target.arrested = Boolean(msg.arrested);
+        if (targetId === selfId) {
+          const me = players.get(selfId);
+          if (me) me.arrested = Boolean(msg.arrested);
+          if (typeof msg.walletYen === 'number') lastTelemetry.walletYen = msg.walletYen;
+          if (msg.arrested) {
+            walkTarget = null;
+            arrestUntilMs = performance.now() + (msg.detentionMs || 5500);
+            if (arrestOfficerTitle) arrestOfficerTitle.textContent = `Arrested by ${msg.officerName || 'City Police'}`;
+            if (arrestDetails) arrestDetails.textContent = msg.message || 'Serving detention & clearing offences.';
+            if (arrestModal) arrestModal.classList.remove('hidden');
+            appendSystemMessage(`⛓️ ARRESTED: ${msg.message}`, Date.now());
+          } else {
+            arrestUntilMs = 0;
+            if (arrestModal) arrestModal.classList.add('hidden');
+            showPoliceNotice('Released from Custody', msg.message || 'Drive responsibly!', 4200);
+            appendSystemMessage(`🔓 RELEASED: ${msg.message}`, Date.now());
+          }
+          updateTrafficHud();
         }
         break;
       }
@@ -648,6 +820,57 @@
     civicScoreBadge.textContent = `⚖️ ${civicScore} pts`;
   }
 
+  function showPoliceNotice(title, message, durationMs = 4600) {
+    if (!policeNoticeBanner || !policeNoticeTitle || !policeNoticeMsg) return;
+    policeNoticeTitle.textContent = title;
+    policeNoticeMsg.textContent = message;
+    policeNoticeBanner.classList.remove('hidden');
+    clearTimeout(policeNoticeTimer);
+    policeNoticeTimer = setTimeout(() => {
+      policeNoticeBanner.classList.add('hidden');
+    }, durationMs);
+  }
+
+  function updateTrafficHud() {
+    const me = players.get(selfId);
+    const spd = Math.round(lastTelemetry.speedKmh || 0);
+    const lim = Math.round(lastTelemetry.speedLimitKmh || 50);
+    if (speedBadge) {
+      speedBadge.innerHTML = `${spd} <small>km/h</small>`;
+      if (spd > lim + 15) speedBadge.className = 'speed-badge over-limit';
+      else if (spd > lim) speedBadge.className = 'speed-badge warning-limit';
+      else speedBadge.className = 'speed-badge';
+    }
+    if (roadLimitBadge) {
+      roadLimitBadge.textContent = String(lim);
+    }
+    const wanted = Number(lastTelemetry.wantedLevel || (me && me.wantedLevel) || 0);
+    if (wantedStarsBadge) {
+      wantedStarsBadge.textContent = '★'.repeat(wanted) + '☆'.repeat(Math.max(0, 5 - wanted));
+      wantedStarsBadge.className = `wanted-badge ${wanted >= 3 ? 'high' : wanted > 0 ? 'active' : 'level-0'}`;
+    }
+    const fines = Number(lastTelemetry.finesOwed || (me && me.finesOwed) || 0);
+    if (finesBadge && payFinesBtn) {
+      finesBadge.textContent = `¥${fines.toLocaleString()}`;
+      finesBadge.classList.toggle('hidden', fines <= 0);
+      payFinesBtn.classList.toggle('hidden', fines <= 0);
+    }
+    const inVeh = me && me.vehicle && me.vehicle !== 'none';
+    const maxHp = Math.max(1, Number(lastTelemetry.vehicleMaxHealth || (me && me.vehicleMaxHealth) || 100));
+    const curHp = Math.max(0, Number(lastTelemetry.vehicleHealth ?? (me && me.vehicleHealth) ?? maxHp));
+    const hpPct = Math.round((curHp / maxHp) * 100);
+    if (vehHpBadge && repairVehBtn) {
+      vehHpBadge.textContent = `🔧 ${hpPct}%`;
+      vehHpBadge.className = `veh-hp-badge ${hpPct <= 25 ? 'critical' : hpPct <= 60 ? 'damaged' : ''}`;
+      vehHpBadge.classList.toggle('hidden', !inVeh);
+      repairVehBtn.classList.toggle('hidden', !inVeh || hpPct >= 100);
+    }
+    if (me && me.arrested && arrestTimerEl && arrestUntilMs > 0) {
+      const rem = Math.max(0, Math.ceil((arrestUntilMs - performance.now()) / 1000));
+      arrestTimerEl.textContent = `Detention remaining: ${rem}s`;
+    }
+  }
+
   function getNearestInteractable(me) {
     if (!me) return null;
     let best = null;
@@ -810,12 +1033,29 @@
     vehicleSelect.addEventListener('change', () => {
       const nextVehicle = vehicleSelect.value;
       const me = players.get(selfId);
+      if (me && me.arrested) {
+        vehicleSelect.value = me.vehicle || 'none';
+        return;
+      }
       if (me) {
         me.vehicle = nextVehicle;
         if (nextVehicle !== 'none') me.sittingOn = null;
       }
       sendPacket({ type: 'vehicle', vehicle: nextVehicle });
       vehicleSelect.blur();
+      updateTrafficHud();
+    });
+  }
+
+  if (payFinesBtn) {
+    payFinesBtn.addEventListener('click', () => {
+      sendPacket({ type: 'pay_fines' });
+    });
+  }
+
+  if (repairVehBtn) {
+    repairVehBtn.addEventListener('click', () => {
+      sendPacket({ type: 'repair_vehicle' });
     });
   }
 
@@ -988,29 +1228,34 @@
 
     let vx = 0;
     let vy = 0;
-    if (keys.has('w') || keys.has('arrowup')) vy -= 1;
-    if (keys.has('s') || keys.has('arrowdown')) vy += 1;
-    if (keys.has('a') || keys.has('arrowleft')) vx -= 1;
-    if (keys.has('d') || keys.has('arrowright')) vx += 1;
+    const isArrested = Boolean(me.arrested);
+    const isImmobilized = Boolean(me.vehicle && me.vehicle !== 'none' && me.vehicleDamage && me.vehicleDamage.immobilized);
 
-    const sprinting = keys.has('shift');
-    const vehicleSpeeds = {
-      none: sprinting ? 265 : 185,
-      bicycle: sprinting ? 295 : 245,
-      bike: sprinting ? 370 : 325,
-      police_bike: sprinting ? 395 : 350,
-      car: sprinting ? 430 : 385,
-      police_car: sprinting ? 460 : 415
-    };
-    const speed = vehicleSpeeds[me.vehicle || 'none'] || 185;
+    if (!isArrested && !isImmobilized) {
+      if (keys.has('w') || keys.has('arrowup')) vy -= 1;
+      if (keys.has('s') || keys.has('arrowdown')) vy += 1;
+      if (keys.has('a') || keys.has('arrowleft')) vx -= 1;
+      if (keys.has('d') || keys.has('arrowright')) vx += 1;
+    }
+
+    const sprinting = !isArrested && keys.has('shift');
+    const specs = (trafficConfig && trafficConfig.vehicleSpecs) || {};
+    const vehType = me.vehicle || 'none';
+    const vehSpec = specs[vehType] || null;
+    let speed = vehSpec
+      ? (sprinting ? vehSpec.turboUnits : vehSpec.cruiseUnits)
+      : (sprinting ? 265 : 185);
+    if (me.vehicleDamage && me.vehicleDamage.windowCracked && vehType !== 'none') {
+      speed *= 0.65;
+    }
     let isMoving = false;
 
-    if (vx !== 0 || vy !== 0) {
+    if (!isArrested && !isImmobilized && (vx !== 0 || vy !== 0)) {
       const len = Math.hypot(vx, vy);
       vx /= len;
       vy /= len;
       isMoving = true;
-    } else if (walkTarget) {
+    } else if (!isArrested && !isImmobilized && walkTarget) {
       const dx = walkTarget.x - me.x;
       const dy = walkTarget.y - me.y;
       const dist = Math.hypot(dx, dy);
@@ -1045,6 +1290,10 @@
       me.moving = false;
       me.sprinting = false;
       sendPacket({ type: 'move', x: me.x, y: me.y, dir: me.dir, moving: false, sprinting: false });
+    }
+
+    if (isArrested) {
+      updateTrafficHud();
     }
 
     // Jump vertical arc physics
@@ -1129,7 +1378,7 @@
     gl3d.beginFrame(w, h, camEye, camLook, 44, env, focusPos);
 
     const nearestSpot = getNearestInteractable(me);
-    drawWorld(gl3d, dt, timeSec, themeName, camTargetX, camTargetZ, occupiedSeats, nearestSpot ? nearestSpot.id : null, walkTarget);
+    drawWorld(gl3d, dt, timeSec, themeName, camTargetX, camTargetZ, occupiedSeats, nearestSpot ? nearestSpot.id : null, walkTarget, accidents);
 
     const activeIds = new Set();
     const inView = (x, y, padX = 1450, padZ = 1250) =>
@@ -1244,10 +1493,24 @@
       minimapCtx.fillRect(pg.x * sx, pg.y * sy, Math.max(2, pg.w * sx), Math.max(2, pg.h * sy));
     }
 
+    // Active Accidents
+    for (const [, acc] of accidents) {
+      if (!acc || !acc.location) continue;
+      minimapCtx.fillStyle = acc.severity === 'CRITICAL' ? '#ef4444' : '#f97316';
+      minimapCtx.beginPath();
+      minimapCtx.arc(acc.location.x * sx, acc.location.y * sy, 3.6, 0, Math.PI * 2);
+      minimapCtx.fill();
+    }
+
     // NPCs
-    minimapCtx.fillStyle = '#fbbf24';
     for (const [, npc] of npcs) {
-      minimapCtx.fillRect(npc.x * sx - 1.5, npc.y * sy - 1.5, 3, 3);
+      if (npc.sirensActive) {
+        minimapCtx.fillStyle = Math.floor(performance.now() / 220) % 2 === 0 ? '#ef4444' : '#3b82f6';
+        minimapCtx.fillRect(npc.x * sx - 2, npc.y * sy - 2, 4, 4);
+      } else {
+        minimapCtx.fillStyle = '#fbbf24';
+        minimapCtx.fillRect(npc.x * sx - 1.5, npc.y * sy - 1.5, 3, 3);
+      }
     }
 
     // Players

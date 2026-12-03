@@ -328,6 +328,9 @@ function buildWorkProp(c) {
 function buildRealisticVehicle(vehicleType, accentColor) {
   const g = new THREE.Group();
   const isPoliceCar = vehicleType === 'police_car';
+  const isAmbulance = vehicleType === 'ambulance';
+  const isBus = vehicleType === 'bus';
+  const isTruck = vehicleType === 'truck';
   const isCar = vehicleType === 'car' || isPoliceCar;
   const isPoliceBike = vehicleType === 'police_bike';
   const isBike = vehicleType === 'bike' || isPoliceBike;
@@ -354,69 +357,94 @@ function buildRealisticVehicle(vehicleType, accentColor) {
     emissiveIntensity: 1.4
   });
 
-  if (isCar) {
-    const paintHex = isPoliceCar ? '#f8fafc' : (accentColor || '#38bdf8');
+  const headLights = [];
+  let bumperMesh = null;
+  let windshieldMesh = null;
+  let chassisMesh = null;
+
+  if (isCar || isAmbulance || isBus || isTruck) {
+    const paintHex = (isPoliceCar || isAmbulance) ? '#f8fafc' : isBus ? '#10b981' : isTruck ? '#1e3a8a' : (accentColor || '#38bdf8');
     const bodyPaint = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(paintHex),
-      roughness: 0.22,
-      metalness: 0.35,
+      roughness: 0.24,
+      metalness: 0.32,
       clearcoat: 1.0,
       clearcoatRoughness: 0.08
     });
     const darkTrim = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45, metalness: 0.2 });
+    const vehW = isBus ? 27 : isTruck ? 25 : 24;
+    const vehL = isBus ? 64 : isTruck ? 56 : isAmbulance ? 48 : 44;
+    const bodyH = isBus ? 22 : isAmbulance ? 16 : 9;
 
-    // Lower chassis + sculpted hood + cabin
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(24, 9, 44), bodyPaint);
-    chassis.position.set(0, 7.5, 0);
-    chassis.castShadow = true;
-    chassis.receiveShadow = true;
-    g.add(chassis);
+    chassisMesh = new THREE.Mesh(new THREE.BoxGeometry(vehW, bodyH, vehL), bodyPaint);
+    chassisMesh.position.set(0, 4.5 + bodyH * 0.5, 0);
+    chassisMesh.castShadow = true;
+    chassisMesh.receiveShadow = true;
+    g.add(chassisMesh);
 
     if (isPoliceCar) {
-      const lowerSide = new THREE.Mesh(new THREE.BoxGeometry(24.3, 4.6, 44.2), darkTrim);
+      const lowerSide = new THREE.Mesh(new THREE.BoxGeometry(vehW + 0.3, 4.6, vehL + 0.2), darkTrim);
       lowerSide.position.set(0, 5.4, 0);
       g.add(lowerSide);
     }
+    if (isAmbulance) {
+      const redStripe = new THREE.Mesh(new THREE.BoxGeometry(vehW + 0.4, 3.0, vehL + 0.2), new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.35 }));
+      redStripe.position.set(0, 12.5, 0);
+      g.add(redStripe);
+    }
 
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(20.5, 7.5, 22), bodyPaint);
-    cabin.position.set(0, 15.2, -2);
-    cabin.castShadow = true;
-    g.add(cabin);
+    if (isTruck) {
+      const cargo = new THREE.Mesh(new THREE.BoxGeometry(vehW - 0.5, 16, vehL * 0.64), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.55 }));
+      cargo.position.set(0, 17, -vehL * 0.16);
+      cargo.castShadow = true;
+      g.add(cargo);
+    } else if (!isBus) {
+      const cabin = new THREE.Mesh(new THREE.BoxGeometry(vehW - 3.5, 7.5, vehL * 0.5), bodyPaint);
+      cabin.position.set(0, 15.2, -2);
+      cabin.castShadow = true;
+      g.add(cabin);
+    }
 
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(19.2, 6.2, 23.2), glassMat);
-    windshield.position.set(0, 15.2, -2);
-    g.add(windshield);
+    windshieldMesh = new THREE.Mesh(new THREE.BoxGeometry(vehW - 4.4, isBus ? 9 : 6.2, isBus ? vehL - 4 : vehL * 0.52), glassMat);
+    windshieldMesh.position.set(0, isBus ? 18 : 15.2, isBus ? 0 : isTruck ? 12 : -2);
+    g.add(windshieldMesh);
 
-    for (const sx of [-11.5, 11.5]) {
-      for (const sz of [-13.5, 13.5]) {
-        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 2.8, 16), tireMat);
+    bumperMesh = new THREE.Mesh(new THREE.BoxGeometry(vehW + 0.8, 3.2, 3.2), darkTrim);
+    bumperMesh.position.set(0, 4.8, vehL * 0.5 + 0.6);
+    g.add(bumperMesh);
+
+    const wheelZs = isBus || isTruck ? [-vehL * 0.34, vehL * 0.34] : [-13.5, 13.5];
+    for (const sx of [-(vehW * 0.48), vehW * 0.48]) {
+      for (const sz of wheelZs) {
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.8, 3.0, 16), tireMat);
         wheel.rotation.z = Math.PI / 2;
-        wheel.position.set(sx, 4.6, sz);
+        wheel.position.set(sx, 4.8, sz);
         wheel.castShadow = true;
-        const hub = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 3.0, 12), rimMat);
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 3.2, 12), rimMat);
         hub.rotation.z = Math.PI / 2;
-        hub.position.set(sx, 4.6, sz);
+        hub.position.set(sx, 4.8, sz);
         g.add(wheel, hub);
       }
     }
 
-    for (const sx of [-8, 8]) {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.0, 1.0), headLightMat);
-      hl.position.set(sx, 8.2, 22.1);
+    for (const sx of [-vehW * 0.32, vehW * 0.32]) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.0, 1.0), headLightMat.clone());
+      hl.position.set(sx, 8.2, vehL * 0.5 + 0.3);
       const tl = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.0, 1.0), tailLightMat);
-      tl.position.set(sx, 8.2, -22.1);
+      tl.position.set(sx, 8.2, -(vehL * 0.5 + 0.3));
       g.add(hl, tl);
+      headLights.push(hl);
     }
 
-    if (isPoliceCar) {
+    if (isPoliceCar || isAmbulance) {
       const redMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 1.8 });
-      const blueMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x3b82f6, emissiveIntensity: 1.8 });
+      const blueMat = new THREE.MeshStandardMaterial({ color: isAmbulance ? 0xffffff : 0x3b82f6, emissive: isAmbulance ? 0xf8fafc : 0x3b82f6, emissiveIntensity: 1.8 });
       const barBase = new THREE.Mesh(new THREE.BoxGeometry(13, 1.4, 3.2), darkTrim);
-      barBase.position.set(0, 19.6, -1);
+      barBase.position.set(0, isAmbulance ? 21.2 : 19.6, isAmbulance ? 14 : -1);
       const redBeacon = new THREE.Mesh(new THREE.BoxGeometry(5.5, 1.8, 3.0), redMat);
-      redBeacon.position.set(-3.4, 20.4, -1);
+      redBeacon.position.set(-3.4, isAmbulance ? 22.0 : 20.4, isAmbulance ? 14 : -1);
       const blueBeacon = new THREE.Mesh(new THREE.BoxGeometry(5.5, 1.8, 3.0), blueMat);
-      blueBeacon.position.set(3.4, 20.4, -1);
+      blueBeacon.position.set(3.4, isAmbulance ? 22.0 : 20.4, isAmbulance ? 14 : -1);
       g.add(barBase, redBeacon, blueBeacon);
       g.userData.redBeacon = redBeacon;
       g.userData.blueBeacon = blueBeacon;
@@ -450,9 +478,10 @@ function buildRealisticVehicle(vehicleType, accentColor) {
     g.add(body, steer);
 
     if (isBike) {
-      const hl = new THREE.Mesh(new THREE.SphereGeometry(1.6, 10, 8), headLightMat);
+      const hl = new THREE.Mesh(new THREE.SphereGeometry(1.6, 10, 8), headLightMat.clone());
       hl.position.set(0, 12.2, 11.4);
       g.add(hl);
+      headLights.push(hl);
     }
     if (isPoliceBike) {
       const redMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 1.8 });
@@ -467,7 +496,79 @@ function buildRealisticVehicle(vehicleType, accentColor) {
     }
   }
 
+  // Damage visual overlays (scratches, crack overlay, smoke clouds, sparks)
+  const scratchGroup = new THREE.Group();
+  const scuffMat = new THREE.MeshBasicMaterial({ color: 0x0f172a, transparent: true, opacity: 0.72 });
+  for (let i = 0; i < 4; i++) {
+    const sc = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.8, 12), scuffMat);
+    sc.position.set((i % 2 === 0 ? 12.2 : -12.2), 7 + i * 0.8, (i - 1.5) * 6);
+    sc.rotation.x = 0.2;
+    scratchGroup.add(sc);
+  }
+  scratchGroup.visible = false;
+  g.add(scratchGroup);
+
+  const smokeGroup = new THREE.Group();
+  const smokeMat = new THREE.MeshStandardMaterial({ color: 0x475569, transparent: true, opacity: 0.65, roughness: 0.95 });
+  const smokePuffs = [];
+  for (let i = 0; i < 4; i++) {
+    const puff = new THREE.Mesh(new THREE.SphereGeometry(2.8, 8, 6), smokeMat);
+    puff.position.set((i - 1.5) * 2.2, 16 + i * 3.5, 16);
+    smokeGroup.add(puff);
+    smokePuffs.push(puff);
+  }
+  smokeGroup.visible = false;
+  g.add(smokeGroup);
+
+  const sparkMesh = new THREE.Mesh(
+    new THREE.OctahedronGeometry(2.6, 0),
+    new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+  );
+  sparkMesh.position.set(0, 12, 20);
+  sparkMesh.visible = false;
+  g.add(sparkMesh);
+
+  g.userData.damageVisuals = {
+    bumperMesh,
+    windshieldMesh,
+    headLights,
+    scratchGroup,
+    smokeGroup,
+    smokePuffs,
+    sparkMesh
+  };
+
   return g;
+}
+
+const _aimPosA = new THREE.Vector3();
+const _aimPosB = new THREE.Vector3();
+const _aimCurDir = new THREE.Vector3();
+const _aimTargetDir = new THREE.Vector3();
+const _aimRootQuat = new THREE.Quaternion();
+const _aimBoneQuat = new THREE.Quaternion();
+const _aimParentQuat = new THREE.Quaternion();
+const _aimDeltaQuat = new THREE.Quaternion();
+
+function aimBoneToward(modelRoot, bone, childBone, dx, dy, dz) {
+  if (!modelRoot || !bone || !childBone) return;
+  modelRoot.updateMatrixWorld(true);
+  bone.getWorldPosition(_aimPosA);
+  childBone.getWorldPosition(_aimPosB);
+  _aimCurDir.subVectors(_aimPosB, _aimPosA);
+  if (_aimCurDir.lengthSq() < 1e-8) return;
+  _aimCurDir.normalize();
+
+  _aimTargetDir.set(dx, dy, dz).normalize();
+  modelRoot.getWorldQuaternion(_aimRootQuat);
+  _aimTargetDir.applyQuaternion(_aimRootQuat);
+
+  _aimDeltaQuat.setFromUnitVectors(_aimCurDir, _aimTargetDir);
+  bone.getWorldQuaternion(_aimBoneQuat);
+  bone.parent.getWorldQuaternion(_aimParentQuat);
+  _aimBoneQuat.premultiply(_aimDeltaQuat);
+  bone.quaternion.copy(_aimParentQuat.invert().multiply(_aimBoneQuat));
+  modelRoot.updateMatrixWorld(true);
 }
 
 class CharacterRigInstance {
@@ -743,27 +844,86 @@ class CharacterRigInstance {
     }
 
     if (this.vehicleMesh) {
-      // Flashing red/blue siren beacons on police cruisers & interceptors
+      // Flashing red/blue siren beacons (faster & brighter during active police AI dispatch/pursuit)
       const rb = this.vehicleMesh.userData.redBeacon;
       const bb = this.vehicleMesh.userData.blueBeacon;
       if (rb && bb) {
-        const flashRed = Math.sin(timeSec * 14) > 0;
-        rb.material.emissiveIntensity = flashRed ? 3.2 : 0.25;
-        bb.material.emissiveIntensity = flashRed ? 0.25 : 3.2;
+        const activeSiren = Boolean(c.sirensActive) || c.aiState === 'PURSUING' || c.aiState === 'ISSUING_WARNING' || c.aiState === 'INVESTIGATING_ACCIDENT' || c.vehicle === 'ambulance';
+        const rate = activeSiren ? 22 : 10;
+        const flashRed = Math.sin(timeSec * rate) > 0;
+        const peak = activeSiren ? 4.2 : 1.8;
+        rb.material.emissiveIntensity = flashRed ? peak : 0.2;
+        bb.material.emissiveIntensity = flashRed ? 0.2 : peak;
+      }
+
+      // Live Vehicle Damage Rendering
+      const dv = this.vehicleMesh.userData.damageVisuals;
+      const dmg = c.vehicleDamage;
+      if (dv) {
+        if (dv.scratchGroup) dv.scratchGroup.visible = Boolean(dmg && dmg.scratches);
+        if (dv.bumperMesh) {
+          dv.bumperMesh.rotation.z = dmg && dmg.bumperDamaged ? 0.14 : 0;
+          dv.bumperMesh.rotation.y = dmg && dmg.bumperDamaged ? -0.1 : 0;
+        }
+        if (dv.windshieldMesh) {
+          dv.windshieldMesh.material.opacity = dmg && dmg.windowCracked ? 0.88 : 0.65;
+          dv.windshieldMesh.material.color.set(dmg && dmg.windowCracked ? '#64748b' : '#38bdf8');
+        }
+        if (dv.headLights) {
+          const broken = Boolean(dmg && dmg.headlightBroken);
+          dv.headLights.forEach((hl, i) => {
+            if (!broken) hl.material.emissiveIntensity = 1.5;
+            else hl.material.emissiveIntensity = i === 0 ? 0.0 : (Math.sin(timeSec * 24) > 0.3 ? 1.2 : 0.05);
+          });
+        }
+        if (dv.smokeGroup) {
+          dv.smokeGroup.visible = Boolean(dmg && dmg.smoke);
+          if (dv.smokeGroup.visible) {
+            dv.smokePuffs.forEach((puff, idx) => {
+              const phase = (timeSec * 1.4 + idx * 0.25) % 1;
+              puff.position.y = 14 + phase * 14;
+              puff.scale.setScalar(0.8 + phase * 1.2);
+            });
+          }
+        }
+        if (dv.sparkMesh) {
+          dv.sparkMesh.visible = Boolean(dmg && dmg.sparks) && Math.sin(timeSec * 28) > 0.35;
+        }
       }
     }
 
     // Determine human avatar elevation & animation clip
-    const isCar = desiredVehicle === 'car' || desiredVehicle === 'police_car';
+    const isCar = desiredVehicle === 'car' || desiredVehicle === 'police_car' || desiredVehicle === 'bus' || desiredVehicle === 'truck' || desiredVehicle === 'ambulance';
     const isBike = desiredVehicle === 'bike' || desiredVehicle === 'police_bike' || desiredVehicle === 'bicycle';
 
-    if (isCar) {
-      this.avatarHolder.position.set(0, 3.0, -3.5);
+    const ageRatio = c.ageGroup === 'kid' ? 18.0 / 23.5 : 1.0;
+    const standingPelvisY = 23.95 * ageRatio;
+
+    if (desiredVehicle === 'bus') {
+      const s = 0.85;
+      this.avatarHolder.scale.setScalar(s);
+      this.avatarHolder.position.set(0, 11.0 - standingPelvisY * s, 19.0);
+    } else if (desiredVehicle === 'truck') {
+      const s = 0.72;
+      this.avatarHolder.scale.setScalar(s);
+      this.avatarHolder.position.set(0, 7.6 - standingPelvisY * s, 7.2);
+    } else if (desiredVehicle === 'ambulance') {
+      const s = 0.78;
+      this.avatarHolder.scale.setScalar(s);
+      this.avatarHolder.position.set(0, 8.2 - standingPelvisY * s, 8.0);
+    } else if (isCar) {
+      const s = 0.72;
+      this.avatarHolder.scale.setScalar(s);
+      this.avatarHolder.position.set(0, 7.6 - standingPelvisY * s, -2.8);
     } else if (isBike) {
-      this.avatarHolder.position.set(0, 6.2, -1.5);
+      this.avatarHolder.scale.setScalar(1.0);
+      const seatTopY = desiredVehicle === 'bicycle' ? 11.8 : 13.8;
+      this.avatarHolder.position.set(0, seatTopY - standingPelvisY, -2.4);
     } else if (isSitting) {
-      this.avatarHolder.position.set(0, -1.5, 0);
+      this.avatarHolder.scale.setScalar(1.0);
+      this.avatarHolder.position.set(0, 14.5 - standingPelvisY, 0);
     } else {
+      this.avatarHolder.scale.setScalar(1.0);
       this.avatarHolder.position.set(0, 0, 0);
     }
 
@@ -829,17 +989,51 @@ class CharacterRigInstance {
       }
     }
 
-    // Post-mixer procedural bone polish: seated knee bend & sweeping/repairing gestures
-    if ((isSitting || isCar || isBike) && this.bones.LeftUpLeg && this.bones.RightUpLeg) {
-      this.bones.LeftUpLeg.rotation.x = -1.38;
-      this.bones.RightUpLeg.rotation.x = -1.38;
-      if (this.bones.LeftLeg) this.bones.LeftLeg.rotation.x = 1.42;
-      if (this.bones.RightLeg) this.bones.RightLeg.rotation.x = 1.42;
-      if (this.bones.Hips) this.bones.Hips.position.y *= 0.65;
-      if (isBike && this.bones.LeftArm && this.bones.RightArm) {
-        this.bones.LeftArm.rotation.x = -0.85;
-        this.bones.RightArm.rotation.x = -0.85;
+    // Post-mixer procedural bone polish: world-space natural driving, riding & sitting posture
+    if ((isSitting || isCar || isBike) && this.modelGroup && this.bones.LeftUpLeg && this.bones.RightUpLeg) {
+      if (isBike && this.bones.Spine) {
+        this.bones.Spine.rotation.x += 0.20;
       }
+
+      if (isBike) {
+        aimBoneToward(this.modelGroup, this.bones.LeftUpLeg, this.bones.LeftLeg, 0.30, -0.22, 0.93);
+        aimBoneToward(this.modelGroup, this.bones.LeftLeg, this.bones.LeftFoot, 0.03, -0.88, -0.47);
+        aimBoneToward(this.modelGroup, this.bones.RightUpLeg, this.bones.RightLeg, -0.30, -0.22, 0.93);
+        aimBoneToward(this.modelGroup, this.bones.RightLeg, this.bones.RightFoot, -0.03, -0.88, -0.47);
+
+        aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, -0.08, -0.68, 0.73);
+        aimBoneToward(this.modelGroup, this.bones.LeftForeArm, this.bones.LeftHand, -0.06, -0.46, 0.88);
+        aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, 0.08, -0.68, 0.73);
+        aimBoneToward(this.modelGroup, this.bones.RightForeArm, this.bones.RightHand, 0.06, -0.46, 0.88);
+      } else if (isCar) {
+        aimBoneToward(this.modelGroup, this.bones.LeftUpLeg, this.bones.LeftLeg, 0.10, -0.08, 0.99);
+        aimBoneToward(this.modelGroup, this.bones.LeftLeg, this.bones.LeftFoot, 0.0, -0.68, 0.73);
+        aimBoneToward(this.modelGroup, this.bones.RightUpLeg, this.bones.RightLeg, -0.10, -0.08, 0.99);
+        aimBoneToward(this.modelGroup, this.bones.RightLeg, this.bones.RightFoot, 0.0, -0.68, 0.73);
+
+        aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, -0.14, -0.35, 0.93);
+        aimBoneToward(this.modelGroup, this.bones.LeftForeArm, this.bones.LeftHand, -0.22, -0.05, 0.97);
+        aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, 0.14, -0.35, 0.93);
+        aimBoneToward(this.modelGroup, this.bones.RightForeArm, this.bones.RightHand, 0.22, -0.05, 0.97);
+      } else {
+        aimBoneToward(this.modelGroup, this.bones.LeftUpLeg, this.bones.LeftLeg, 0.08, -0.14, 0.98);
+        aimBoneToward(this.modelGroup, this.bones.LeftLeg, this.bones.LeftFoot, 0.0, -0.96, 0.20);
+        aimBoneToward(this.modelGroup, this.bones.RightUpLeg, this.bones.RightLeg, -0.08, -0.14, 0.98);
+        aimBoneToward(this.modelGroup, this.bones.RightLeg, this.bones.RightFoot, 0.0, -0.96, 0.20);
+
+        aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, -0.10, -0.78, 0.62);
+        aimBoneToward(this.modelGroup, this.bones.LeftForeArm, this.bones.LeftHand, -0.14, -0.50, 0.85);
+        aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, 0.10, -0.78, 0.62);
+        aimBoneToward(this.modelGroup, this.bones.RightForeArm, this.bones.RightHand, 0.14, -0.50, 0.85);
+      }
+    }
+
+    if (c.arrested && this.bones.LeftArm && this.bones.RightArm) {
+      // Hands raised in arrest surrender pose
+      this.bones.LeftArm.rotation.z = 1.15;
+      this.bones.RightArm.rotation.z = -1.15;
+      if (this.bones.LeftForeArm) this.bones.LeftForeArm.rotation.z = 1.05;
+      if (this.bones.RightForeArm) this.bones.RightForeArm.rotation.z = -1.05;
     }
 
     if (c.isNpc && !c.moving && (c.workAction === 'sweep' || c.workAction === 'repair') && this.bones.RightArm) {

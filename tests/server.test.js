@@ -299,7 +299,7 @@ test('Users and Police can switch between cars, bikes, bicycles, and police vehi
     bob.send({ type: 'join', name: 'Observer', outfit: 'hoodie' });
     await bob.waitFor((m) => m.type === 'welcome');
 
-    for (const v of ['bicycle', 'bike', 'car', 'police_car', 'police_bike', 'none']) {
+    for (const v of ['bicycle', 'bike', 'car', 'bus', 'truck', 'police_car', 'police_bike', 'none']) {
       alice.send({ type: 'vehicle', vehicle: v });
       const upd = await bob.waitFor((m) => m.type === 'player_vehicle' && m.id === wAlice.selfId);
       assert.equal(upd.vehicle, v);
@@ -307,6 +307,217 @@ test('Users and Police can switch between cars, bikes, bicycles, and police vehi
   } finally {
     alice.close();
     bob.close();
+    await game.close();
+  }
+});
+
+test('Road speed limits across categories, grace tolerance, and violation cooldown', async () => {
+  assert.equal(WorldData.TRAFFIC_CONFIG.speedLimitsKmh.residential, 30);
+  assert.equal(WorldData.TRAFFIC_CONFIG.speedLimitsKmh.commercial, 40);
+  assert.equal(WorldData.TRAFFIC_CONFIG.speedLimitsKmh.main, 50);
+  assert.equal(WorldData.TRAFFIC_CONFIG.speedLimitsKmh.highway, 80);
+  assert.equal(WorldData.TRAFFIC_CONFIG.speedLimitsKmh.pedestrian, 10);
+
+  // Verify road segment lookup returns distinct limits
+  const mainRoad = WorldData.getRoadSegmentAt(1000, 720); // Shibuya Main Dori
+  const pedRoad = WorldData.getRoadSegmentAt(1320, 390); // Omoide Alley
+  assert.ok(mainRoad && mainRoad.speedLimitKmh === 50);
+  assert.ok(pedRoad && pedRoad.speedLimitKmh === 10);
+
+  const game = createGameServer();
+  await new Promise((resolve) => game.httpServer.listen(0, '127.0.0.1', resolve));
+  const { port } = game.httpServer.address();
+  const alice = await connectClient(port);
+
+  try {
+    alice.send({ type: 'join', name: 'Speedy', outfit: 'jacket' });
+    const welcome = await alice.waitFor((m) => m.type === 'welcome');
+    assert.ok(welcome.trafficConfig);
+    alice.send({ type: 'vehicle', vehicle: 'car' });
+    await alice.waitFor((m) => m.type === 'player_vehicle');
+
+    const p = game.players.get(welcome.selfId);
+    // Position on main street (Shibuya Main Dori y=720)
+    p.x = 600;
+    p.y = 720;
+
+    // 1. Brief 1-step speed fluctuation (< speedGraceMs) should NOT trigger a speeding violation
+    const eventsBrief = [];
+    game.trafficSystem.evaluateMovePhysicsAndRules(p, 600, 720, 680, 720, 0.1, {
+      onRecordViolation: (v) => eventsBrief.push(v)
+    });
+    // Also check ledger directly
+    assert.equal(game.trafficSystem.ledger.violations.filter((v) => v.playerId === p.id && v.category.startsWith('SPEEDING')).length, 0);
+
+    // 2. Sustained speeding (> 85 km/h on 50 km/h road) past grace period triggers SPEEDING_SERIOUS once (cooldown prevents spam)
+    p.speedingSinceMs = Date.now() - 1500;
+    p.speedUnitsPerSec = 750; // ~90 km/h
+    for (let step = 0; step < 5; step++) {
+      p.prevX = p.x;
+      p.prevY = p.y;
+      game.trafficSystem.evaluateMovePhysicsAndRules(p, p.x, p.y, p.x + 75, p.y, 0.1);
+      p.x += 75;
+    }
+
+    const vioMsg = await alice.waitFor((m) => m.type === 'violation_event' && m.violation.category === 'SPEEDING_SERIOUS');
+    assert.ok(vioMsg.violation.violationId.startsWith('vio_'));
+    assert.equal(vioMsg.violation.fineAmount, 25000);
+    const countAfterBurst = game.trafficSystem.ledger.violations.filter(
+      (v) => v.playerId === p.id && v.category === 'SPEEDING_SERIOUS'
+    ).length;
+    assert.equal(countAfterBurst, 1, 'Violation cooldown must prevent per-frame duplicate fines');
+  } finally {
+    alice.close();
+    await game.close();
+  }
+});
+
+test('Pedestrian-zone motor ban, wrong-way driving, and collision fault vs innocent victim', async () => {
+  const game = createGameServer();
+  await new Promise((resolve) => game.httpServer.listen(0, '127.0.0.1', resolve));
+  const { port } = game.httpServer.address();
+
+  const reckless = await connectClient(port);
+  const victim = await connectClient(port);
+
+  try {
+    reckless.send({ type: 'join', name: 'RecklessBob', outfit: 'hoodie' });
+    const wR = await reckless.waitFor((m) => m.type === 'welcome');
+    victim.send({ type: 'join', name: 'InnocentMei', outfit: 'casual' });
+    const wV = await victim.waitFor((m) => m.type === 'welcome');
+
+    reckless.send({ type: 'vehicle', vehicle: 'truck' });
+    await reckless.waitFor((m) => m.type === 'player_vehicle' && m.vehicle === 'truck');
+    victim.send({ type: 'vehicle', vehicle: 'car' });
+    await victim.waitFor((m) => m.type === 'player_vehicle' && m.vehicle === 'car');
+
+    const pR = game.players.get(wR.selfId);
+    const pV = game.players.get(wV.selfId);
+
+    // 1. Pedestrian zone check (Omoide Alley y=390 forbids trucks)
+    pR.x = 1300;
+    pR.y = 390;
+    pR.speedUnitsPerSec = 180;
+    game.trafficSystem.evaluateMovePhysicsAndRules(pR, 1290, 390, 1310, 390, 0.1);
+    const pedVio = await reckless.waitFor((m) => m.type === 'violation_event' && m.violation.category === 'PEDESTRIAN_ZONE_VIOLATION');
+    assert.equal(pedVio.violation.fineAmount, 10000);
+
+    // 2. Wrong-way driving on top lane of Shibuya Main Dori (east of Scramble Spur, moving right +vx)
+    pR.x = 840;
+    pR.y = 690; // top half (road y=665..795, midY=730)
+    pR.wrongWaySinceMs = Date.now() - 1200;
+    game.trafficSystem.evaluateMovePhysicsAndRules(pR, 840, 690, 900, 690, 0.1);
+    const wwVio = await reckless.waitFor((m) => m.type === 'violation_event' && m.violation.category === 'WRONG_WAY_DRIVING');
+    assert.equal(wwVio.violation.fineAmount, 14000);
+
+    // 3. Collision: stationary victim car at (820, 720) hit at high closing speed by reckless truck
+    pV.x = 820;
+    pV.y = 720;
+    pV.vx = 0;
+    pV.vy = 0;
+    pV.speedKmh = 0;
+    const victimInitialWanted = pV.wantedLevel || 0;
+    const victimInitialFines = pV.finesOwed || 0;
+
+    pR.x = 795;
+    pR.y = 720;
+    pR.vx = 720; // moving right fast toward victim
+    pR.vy = 0;
+    pR.speedKmh = 86;
+
+    game.trafficSystem.stepSimulation(0.1);
+
+    const accEvt = await victim.waitFor((m) => m.type === 'accident_event');
+    assert.ok(['MAJOR', 'CRITICAL'].includes(accEvt.accident.severity));
+    assert.equal(accEvt.accident.responsibleId, pR.id);
+    assert.equal(pV.wantedLevel, victimInitialWanted, 'Stationary victim must NOT gain wanted level');
+    assert.equal(pV.finesOwed, victimInitialFines, 'Stationary victim must NOT receive fines');
+    assert.ok(pV.vehicleHealth < pV.vehicleMaxHealth, 'Victim vehicle still shows realistic collision damage');
+
+    // 4. Victim repairs vehicle via repair_vehicle message
+    victim.send({ type: 'repair_vehicle' });
+    const repaired = await victim.waitFor((m) => m.type === 'vehicle_damage' && m.id === pV.id && m.health === m.maxHealth);
+    assert.equal(repaired.damage.immobilized, false);
+  } finally {
+    reckless.close();
+    victim.close();
+    await game.close();
+  }
+});
+
+test('Police AI LOS, pull-over vs pursuit escalation, arrest, release, and disconnect cleanup', async () => {
+  const { hasLineOfSight } = require('../lib/traffic-system');
+  // Station building occupies x: 80..540, y: 60..270 -> blocks LOS across it, open road has LOS
+  assert.equal(hasLineOfSight(300, 40, 300, 320), false);
+  assert.equal(hasLineOfSight(500, 720, 620, 720), true);
+
+  const game = createGameServer();
+  await new Promise((resolve) => game.httpServer.listen(0, '127.0.0.1', resolve));
+  const { port } = game.httpServer.address();
+
+  const playerClient = await connectClient(port);
+  try {
+    playerClient.send({ type: 'join', name: 'RunnerKen', outfit: 'street' });
+    const welcome = await playerClient.waitFor((m) => m.type === 'welcome');
+    playerClient.send({ type: 'vehicle', vehicle: 'car' });
+    await playerClient.waitFor((m) => m.type === 'player_vehicle' && m.vehicle === 'car');
+
+    const p = game.players.get(welcome.selfId);
+    const officer = game.npcs.find((n) => n.id === 'svc_police_car');
+    assert.ok(officer);
+
+    // Put player on Shibuya Main Dori (open view) and officer within 150 units
+    p.x = 580;
+    p.y = 720;
+    officer.x = 500;
+    officer.y = 720;
+    officer.aiState = 'PATROLLING';
+    officer.targetPlayerId = null;
+
+    // Record real serious speeding offences to escalate to Wanted Level 3+
+    game.trafficSystem.recordViolation(p, {
+      category: 'SPEEDING_SERIOUS',
+      severity: 'serious',
+      road: WorldData.getRoadSegmentAt(580, 720),
+      evidence: '92 km/h in 50 km/h zone',
+      fineAmount: 25000,
+      wantedDelta: 75,
+      notifyText: 'Serious speeding!'
+    });
+    assert.ok(p.wantedLevel >= 3);
+    game.trafficSystem.assignPoliceResponse(officer, p, 'High speed evasion', true);
+
+    assert.equal(officer.aiState, 'PURSUING');
+    assert.equal(officer.sirensActive, true);
+    const pursuitMsg = await playerClient.waitFor((m) => m.type === 'police_notice' && m.kind === 'pursuit');
+    assert.equal(pursuitMsg.wantedLevel >= 3, true);
+
+    // Move officer within arrest radius (< 52 units) and keep speed slow so arrest executes on stepSimulation
+    officer.x = p.x - 30;
+    officer.y = p.y;
+    p.speedKmh = 4;
+    game.trafficSystem.stepSimulation(0.1);
+
+    const arrestEvt = await playerClient.waitFor((m) => m.type === 'arrest_state' && m.arrested === true);
+    assert.equal(p.arrested, true);
+    assert.equal(arrestEvt.id, p.id);
+
+    // While arrested, simulate detention expiry
+    p.arrestUntil = Date.now() - 10;
+    game.trafficSystem.stepSimulation(0.1);
+    const releaseEvt = await playerClient.waitFor((m) => m.type === 'arrest_state' && m.arrested === false);
+    assert.equal(p.arrested, false);
+    assert.equal(p.wantedLevel, 0);
+    assert.equal(releaseEvt.arrested, false);
+
+    // Disconnect cleanup frees any targeting police AI
+    game.trafficSystem.assignPoliceResponse(officer, p, 'Test re-engage', true);
+    assert.equal(officer.targetPlayerId, p.id);
+    playerClient.close();
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(officer.targetPlayerId, null);
+  } finally {
+    playerClient.close();
     await game.close();
   }
 });
