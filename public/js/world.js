@@ -389,24 +389,182 @@ class CitySceneController {
       }
     }
 
-    // Streetlamps along Main Streets
-    const lampBulbMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfde047, emissiveIntensity: 1.4 });
-    this.glowMaterials.push({ mat: lampBulbMat, base: 1.4, minDay: 0.25 });
+    // Elite Vintage Meiji/Taisho Cast-Iron & Brass Heritage Streetlamps along Main Streets
+    const lampIronMat = new THREE.MeshPhysicalMaterial({
+      color: 0x161c24,
+      roughness: 0.34,
+      metalness: 0.84,
+      clearcoat: 0.35
+    });
+    const lampBrassMat = new THREE.MeshStandardMaterial({
+      color: 0xd4af37,
+      roughness: 0.24,
+      metalness: 0.92
+    });
+    const lampCoreMat = new THREE.MeshStandardMaterial({
+      color: 0xfff8dc,
+      emissive: 0xffb703,
+      emissiveIntensity: 2.1,
+      roughness: 0.1
+    });
+    const lanternGlassMat = new THREE.MeshPhysicalMaterial({
+      color: 0xfef3c7,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.62,
+      roughness: 0.12,
+      metalness: 0.05,
+      clearcoat: 1.0,
+      transparent: true,
+      opacity: 0.8
+    });
+    const lampHaloMat = new THREE.MeshBasicMaterial({
+      color: 0xfde68a,
+      transparent: true,
+      opacity: 0.16,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    this.lampHaloMat = lampHaloMat;
+    this.glowMaterials.push(
+      { mat: lampCoreMat, base: 2.1, minDay: 0.18 },
+      { mat: lanternGlassMat, base: 0.62, minDay: 0.12 }
+    );
+
+    // Shared sculptural lathe/tube geometries for crisp silhouettes & fast rendering
+    const pedPts = [
+      new THREE.Vector2(5.6, 0.0),
+      new THREE.Vector2(5.6, 2.2),
+      new THREE.Vector2(4.4, 3.6),
+      new THREE.Vector2(4.1, 9.0),
+      new THREE.Vector2(4.7, 10.6),
+      new THREE.Vector2(3.1, 13.0),
+      new THREE.Vector2(2.4, 17.5),
+      new THREE.Vector2(1.9, 18.0)
+    ];
+    const pedGeo = new THREE.LatheGeometry(pedPts, 8);
+    const shaftGeo = new THREE.CylinderGeometry(1.35, 1.85, 44, 10);
+    const collarGeo = new THREE.TorusGeometry(1.95, 0.48, 8, 14);
+    const finialGeo = new THREE.ConeGeometry(1.15, 4.6, 8);
+    const capBallGeo = new THREE.SphereGeometry(1.4, 10, 8);
+
+    const armCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 61.0, 0),
+      new THREE.Vector3(0, 69.5, 4.5),
+      new THREE.Vector3(0, 72.5, 11.5),
+      new THREE.Vector3(0, 68.5, 16.5),
+      new THREE.Vector3(0, 64.5, 16.8)
+    ]);
+    const armGeo = new THREE.TubeGeometry(armCurve, 16, 0.85, 8, false);
+    const scrollRingGeo = new THREE.TorusGeometry(3.2, 0.45, 8, 16);
+
+    const hoodPts = [
+      new THREE.Vector2(0.1, 6.2),
+      new THREE.Vector2(1.1, 5.0),
+      new THREE.Vector2(2.6, 3.4),
+      new THREE.Vector2(5.8, 1.4),
+      new THREE.Vector2(6.4, 0.8),
+      new THREE.Vector2(4.8, 0.4)
+    ];
+    const hoodGeo = new THREE.LatheGeometry(hoodPts, 6);
+    const cageGlassGeo = new THREE.CylinderGeometry(4.4, 2.9, 6.6, 6);
+    const cageCapBottomGeo = new THREE.ConeGeometry(3.0, 2.6, 6);
+    const mantleGeo = new THREE.SphereGeometry(1.75, 10, 8);
+    const groundHaloGeo = new THREE.CircleGeometry(24, 20);
+    const ribGeo = new THREE.BoxGeometry(0.45, 6.8, 0.45);
+
+    const isInsideCrossStreet = (x) => {
+      if (x >= 525 && x <= 725) return true;
+      for (const st of STREETS) {
+        if (st.orient === 'v' && x >= st.x - 16 && x <= st.x + st.w + 16) return true;
+      }
+      return false;
+    };
+
     for (const hSt of STREETS) {
       if (hSt.orient !== 'h' || !hSt.isMain) continue;
-      for (let lx = 240; lx < WORLD_WIDTH - 120; lx += 520) {
-        for (const lz of [hSt.y - 10, hSt.y + hSt.h + 10]) {
+      const roadMidY = hSt.y + hSt.h * 0.5;
+      for (let lx = 240; lx < WORLD_WIDTH - 120; lx += 440) {
+        if (isInsideCrossStreet(lx)) continue;
+        for (const lz of [hSt.y - 9, hSt.y + hSt.h + 9]) {
           const base = getGroundHeight(lx, lz);
-          const armDir = lz < 730 ? 1 : -1;
-          const post = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.2, 68, 8), poleMat);
-          post.position.set(lx, base + 34, lz);
-          post.castShadow = true;
-          root.add(post);
-          this.addBox(root, lx, base + 67, lz + armDir * 9, 3.5, 3.5, 18, poleMat, true, false);
-          const bulb = new THREE.Mesh(new THREE.SphereGeometry(5, 10, 8), lampBulbMat);
-          bulb.scale.set(1.2, 0.5, 1.2);
-          bulb.position.set(lx, base + 64, lz + armDir * 16);
-          root.add(bulb);
+          const armDir = lz < roadMidY ? 1 : -1;
+          const lampGrp = new THREE.Group();
+          lampGrp.position.set(lx, base, lz);
+          if (armDir < 0) lampGrp.rotation.y = Math.PI;
+
+          const ped = new THREE.Mesh(pedGeo, lampIronMat);
+          ped.castShadow = true;
+          ped.receiveShadow = true;
+          lampGrp.add(ped);
+
+          const shaft = new THREE.Mesh(shaftGeo, lampIronMat);
+          shaft.position.y = 39.5;
+          shaft.castShadow = true;
+          lampGrp.add(shaft);
+
+          for (const cy of [18.0, 42.0, 59.5]) {
+            const collar = new THREE.Mesh(collarGeo, lampBrassMat);
+            collar.rotation.x = Math.PI / 2;
+            collar.position.y = cy;
+            lampGrp.add(collar);
+          }
+
+          const topBall = new THREE.Mesh(capBallGeo, lampBrassMat);
+          topBall.position.y = 62.0;
+          const topSpire = new THREE.Mesh(finialGeo, lampBrassMat);
+          topSpire.position.y = 65.2;
+          lampGrp.add(topBall, topSpire);
+
+          const swanArm = new THREE.Mesh(armGeo, lampIronMat);
+          swanArm.castShadow = true;
+          lampGrp.add(swanArm);
+
+          const scroll = new THREE.Mesh(scrollRingGeo, lampBrassMat);
+          scroll.rotation.y = Math.PI / 2;
+          scroll.position.set(0, 62.6, 5.2);
+          lampGrp.add(scroll);
+
+          // Hexagonal Crowned Lantern Assembly suspended from swan neck (z = 16.8)
+          const lHeadY = 58.6;
+          const lHeadZ = 16.8;
+          const hood = new THREE.Mesh(hoodGeo, lampIronMat);
+          hood.position.set(0, lHeadY + 3.2, lHeadZ);
+          const hoodCrown = new THREE.Mesh(finialGeo, lampBrassMat);
+          hoodCrown.scale.setScalar(0.75);
+          hoodCrown.position.set(0, lHeadY + 9.2, lHeadZ);
+
+          const glassCage = new THREE.Mesh(cageGlassGeo, lanternGlassMat);
+          glassCage.position.set(0, lHeadY, lHeadZ);
+          const innerMantle = new THREE.Mesh(mantleGeo, lampCoreMat);
+          innerMantle.scale.set(0.95, 1.35, 0.95);
+          innerMantle.position.set(0, lHeadY, lHeadZ);
+
+          const baseCap = new THREE.Mesh(cageCapBottomGeo, lampIronMat);
+          baseCap.rotation.x = Math.PI;
+          baseCap.position.set(0, lHeadY - 4.4, lHeadZ);
+          const dropBall = new THREE.Mesh(capBallGeo, lampBrassMat);
+          dropBall.scale.setScalar(0.65);
+          dropBall.position.set(0, lHeadY - 6.0, lHeadZ);
+
+          lampGrp.add(hood, hoodCrown, glassCage, innerMantle, baseCap, dropBall);
+
+          // 6 wrought-iron lantern frame mullions
+          for (let r = 0; r < 6; r++) {
+            const ang = (r * Math.PI) / 3;
+            const rib = new THREE.Mesh(ribGeo, lampIronMat);
+            rib.position.set(Math.sin(ang) * 3.7, lHeadY, lHeadZ + Math.cos(ang) * 3.7);
+            rib.rotation.x = -Math.cos(ang) * 0.21;
+            rib.rotation.z = Math.sin(ang) * 0.21;
+            lampGrp.add(rib);
+          }
+
+          // Warm golden ambient ground light pool beneath each vintage lamp
+          const halo = new THREE.Mesh(groundHaloGeo, lampHaloMat);
+          halo.rotation.x = -Math.PI / 2;
+          halo.position.set(0, 0.24, lHeadZ);
+          lampGrp.add(halo);
+
+          root.add(lampGrp);
         }
       }
     }
@@ -1054,6 +1212,9 @@ class CitySceneController {
       }
       for (const g of this.glowMaterials) {
         g.mat.emissiveIntensity = g.base * Math.max(g.minDay || 0.2, theme.glowAlpha);
+      }
+      if (this.lampHaloMat) {
+        this.lampHaloMat.opacity = theme.glowAlpha > 0.35 ? 0.16 * theme.glowAlpha : 0.0;
       }
     }
 
