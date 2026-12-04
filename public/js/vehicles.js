@@ -27,17 +27,17 @@ function makeCanvasTexture(key, w, h, painter) {
 function getLicensePlateTex(isCommercial = false) {
   const key = isCommercial ? 'plate_comm' : 'plate_priv';
   return makeCanvasTexture(key, 128, 64, (ctx, w, h) => {
-    ctx.fillStyle = isCommercial ? '#15803d' : '#f8fafc';
+    ctx.fillStyle = isCommercial ? '#facc15' : '#f8fafc';
     ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = isCommercial ? '#dcfce7' : '#0f172a';
+    ctx.strokeStyle = '#0f172a';
     ctx.lineWidth = 4;
     ctx.strokeRect(3, 3, w - 6, h - 6);
-    ctx.fillStyle = isCommercial ? '#f8fafc' : '#14532d';
+    ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 16px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('品川 500', w * 0.5, 22);
-    ctx.font = 'bold 24px monospace';
-    ctx.fillText(isCommercial ? 'あ 24-08' : 'さ 48-21', w * 0.5, 50);
+    ctx.fillText(isCommercial ? 'IND • TN 09' : 'IND • TN 01', w * 0.5, 22);
+    ctx.font = 'bold 23px monospace';
+    ctx.fillText(isCommercial ? 'N 2408' : 'AP 4821', w * 0.5, 50);
   });
 }
 
@@ -66,10 +66,10 @@ function getPoliceDecalTex() {
   return makeCanvasTexture('police_decal', 256, 64, (ctx, w, h) => {
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 26px sans-serif';
+    ctx.font = 'bold 20px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('警 視 庁  POLICE', w * 0.5, h * 0.5);
+    ctx.fillText('தமிழ்நாடு காவல்  POLICE', w * 0.5, h * 0.5);
   });
 }
 
@@ -78,10 +78,10 @@ function getBusRouteTex() {
     ctx.fillStyle = '#090d16';
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = '#fb923c';
-    ctx.font = 'bold 26px sans-serif';
+    ctx.font = 'bold 20px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('01  渋谷駅前  SHIBUYA', w * 0.5, h * 0.5);
+    ctx.fillText('21G  சென்னை  MTC', w * 0.5, h * 0.5);
   });
 }
 
@@ -92,12 +92,12 @@ function getTruckDecalTex() {
     ctx.fillStyle = '#1d4ed8';
     ctx.fillRect(0, 62, w, 14);
     ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 28px sans-serif';
+    ctx.font = 'bold 22px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('夜街急便', w * 0.5, 42);
-    ctx.font = 'bold 13px sans-serif';
+    ctx.fillText('தமிழ்நாடு விரைவு', w * 0.5, 42);
+    ctx.font = 'bold 12px sans-serif';
     ctx.fillStyle = '#475569';
-    ctx.fillText('YORUMACHI EXPRESS LOGISTICS', w * 0.5, 88);
+    ctx.fillText('TAMIL NADU EXPRESS LOGISTICS', w * 0.5, 88);
   });
 }
 
@@ -110,8 +110,8 @@ function getAmbulanceDecalTex() {
     ctx.fillRect(26, 12, 10, 26);
     ctx.fillRect(18, 20, 26, 10);
     ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 20px sans-serif';
-    ctx.fillText('東京消防庁 EMS', 62, 32);
+    ctx.font = 'bold 16px sans-serif';
+    ctx.fillText('TN 108 அவசர உதவி', 58, 32);
   });
 }
 

@@ -296,7 +296,7 @@ export function getOutfitFabricMaterialProps(outfit, accentColor = '#f472b6') {
   const palettes = {
     hoodie:   { top: '#273549', sub: accentColor, pattern: 'weave', rough: 0.78, sheen: 0.35 },
     seifuku:  { top: '#1e293b', sub: '#f8fafc',   pattern: 'twill', rough: 0.68, sheen: 0.25 },
-    yukata:   { top: '#1e1b4b', sub: accentColor, pattern: 'sakura', rough: 0.52, sheen: 0.65 },
+    yukata:   { top: '#4c1d95', sub: '#facc15',   pattern: 'sakura', rough: 0.46, sheen: 0.72 },
     techwear: { top: '#18181b', sub: '#06b6d4',   pattern: 'ripstop', rough: 0.42, sheen: 0.45 },
     cafe:     { top: '#451a03', sub: '#fef3c7',   pattern: 'linen', rough: 0.82, sheen: 0.20 },
     shrine:   { top: '#f8fafc', sub: '#dc2626',   pattern: 'silk', rough: 0.48, sheen: 0.55 },

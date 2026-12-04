@@ -270,7 +270,7 @@
 
     ws.addEventListener('close', () => {
       if (joined) {
-        appendSystemMessage('Disconnected from YoruMachi server. Refresh to reconnect.');
+        appendSystemMessage('Disconnected from Namma Nadu server. Refresh to reconnect.');
       }
     });
   }
@@ -348,7 +348,7 @@
             else if (entry.type === 'chat') recordChatMessage(entry, false);
           }
         }
-        appendSystemMessage('Welcome to YoruMachi! Walk with WASD or click, obey crosswalk signals, and press [E] near service users.');
+        appendSystemMessage('Vanakkam! Welcome to Namma Nadu Tamil City. Walk with WASD or click, obey signals, and press [E] near doors & service users.');
         refreshCitizensUI();
         refreshRulesUI();
         updateTrafficHud();
@@ -484,8 +484,8 @@
 
       case 'system': {
         appendSystemMessage(msg.text, msg.timestamp);
-        if (msg.text.includes('Omikuji')) window.GameAudio.playShrineBell();
-        else if (msg.text.includes('vending machine')) window.GameAudio.playVending();
+        if (msg.text.includes('Thirukkural') || msg.text.includes('Omikuji')) window.GameAudio.playShrineBell();
+        else if (msg.text.includes('vending machine') || msg.text.includes('kiosk')) window.GameAudio.playVending();
         break;
       }
 
@@ -523,7 +523,7 @@
         if (typeof msg.wantedLevel === 'number') lastTelemetry.wantedLevel = msg.wantedLevel;
         if (typeof msg.finesOwed === 'number') lastTelemetry.finesOwed = msg.finesOwed;
         const v = msg.violation || {};
-        const fineText = v.fineAmount ? ` (¥${v.fineAmount})` : '';
+        const fineText = v.fineAmount ? ` (₹${v.fineAmount})` : '';
         showRuleToast(`⚠️ ${msg.message}${fineText}`, 'violation');
         appendSystemMessage(`⚠️ TRAFFIC VIOLATION [${v.category || 'TRAFFIC'}]: ${msg.message}${fineText}`, msg.timestamp);
         window.GameAudio.playVending();
@@ -901,7 +901,7 @@
     }
     const fines = Number(lastTelemetry.finesOwed || (me && me.finesOwed) || 0);
     if (finesBadge && payFinesBtn) {
-      finesBadge.textContent = `¥${fines.toLocaleString()}`;
+      finesBadge.textContent = `₹${fines.toLocaleString()}`;
       finesBadge.classList.toggle('hidden', fines <= 0);
       payFinesBtn.classList.toggle('hidden', fines <= 0);
     }
@@ -1047,7 +1047,7 @@
         whisperBanner.classList.add('hidden');
         chatInput.placeholder =
           activeChannel === 'all'
-            ? 'Chat with everyone in YoruMachi...'
+            ? 'Chat with everyone in Namma Nadu...'
             : 'Say hi nearby... (or /w @name msg)';
       }
       updateChannelTabs();

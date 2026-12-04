@@ -684,7 +684,33 @@ class CitySceneController {
 
       // Roof Architecture
       const roofY = base + 6 + bh;
-      if (isWood || b.type === 'shrine') {
+      if (b.type === 'shrine') {
+        // Tiered Tamil Nadu Dravidian Temple Gopuram Roof + Golden Kalasams
+        const gopGold = new THREE.MeshPhysicalMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.25, metalness: 0.72, roughness: 0.25 });
+        const gopCoral = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.55 });
+        const gopSaffron = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.5 });
+        [gopGold, gopCoral, gopSaffron].forEach((m) => {
+          m.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+          occludeMats.push(m);
+        });
+        this.addBox(bGroup, cx, roofY + 3, cz, b.w + 16, 6, b.h + 16, eaveMat, true, true);
+        const tiers = [
+          { w: b.w * 0.86, h: b.h * 0.82, dy: 12, th: 14, mat: gopCoral },
+          { w: b.w * 0.64, h: b.h * 0.60, dy: 26, th: 14, mat: gopSaffron },
+          { w: b.w * 0.42, h: b.h * 0.38, dy: 40, th: 14, mat: gopCoral },
+          { w: b.w * 0.24, h: b.h * 0.22, dy: 52, th: 10, mat: gopSaffron }
+        ];
+        for (const t of tiers) {
+          this.addBox(bGroup, cx, roofY + t.dy, cz, t.w, t.th, t.h, t.mat, true, true);
+        }
+        // Golden Kalasam spires across the Gopuram ridge
+        for (const kx of [-24, 0, 24]) {
+          const spire = new THREE.Mesh(new THREE.ConeGeometry(4.2, 14, 10), gopGold);
+          spire.position.set(cx + kx, roofY + 64, cz);
+          spire.castShadow = true;
+          bGroup.add(spire);
+        }
+      } else if (isWood) {
         this.addBox(bGroup, cx, roofY + 3, cz, b.w + 18, 6, b.h + 18, eaveMat, true, true);
         // Pitched gable prism via 4-sided cylinder rotated or scaled triangular prism
         const gableGeo = new THREE.ConeGeometry(Math.max(b.w, b.h) * 0.72, b.type === 'stall' ? 28 : 42, 4);
@@ -905,32 +931,47 @@ class CitySceneController {
   }
 
   buildToriiGate(root) {
+    // Dravidian Temple Gopuram Entrance Mandapam Archway
     const x = 330, z = 1135, base = getGroundHeight(x, z);
     const tg = new THREE.Group();
-    const vermilion = new THREE.MeshPhysicalMaterial({ color: 0xdc2626, roughness: 0.35, clearcoat: 0.5 });
-    vermilion.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
-    const dark = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55 });
-    dark.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+    const terracotta = new THREE.MeshPhysicalMaterial({ color: 0xea580c, roughness: 0.42, clearcoat: 0.25 });
+    const stone = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.68 });
+    const saffron = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.35, metalness: 0.45 });
+    const indigo = new THREE.MeshStandardMaterial({ color: 0x3730a3, roughness: 0.45 });
+    [terracotta, stone, saffron, indigo].forEach((m) => {
+      m.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+    });
 
-    this.addBox(tg, x - 52, base + 7, z, 20, 14, 20, dark, true, true);
-    this.addBox(tg, x + 52, base + 7, z, 20, 14, 20, dark, true, true);
-    for (const dx of [-50, 50]) {
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 7, 92, 14), vermilion);
-      col.position.set(x + dx, base + 56, z);
-      col.rotation.z = dx < 0 ? -0.03 : 0.03;
-      col.castShadow = true;
-      tg.add(col);
+    // Carved granite base plinths
+    this.addBox(tg, x - 54, base + 8, z, 24, 16, 24, stone, true, true);
+    this.addBox(tg, x + 54, base + 8, z, 24, 16, 24, stone, true, true);
+    // Mandapam stone pillars
+    for (const dx of [-52, 52]) {
+      this.addBox(tg, x + dx, base + 44, z, 15, 62, 16, stone, true, true);
     }
-    this.addBox(tg, x, base + 76, z, 132, 9, 10, vermilion, true, true);
-    this.addBox(tg, x, base + 99, z, 154, 10, 16, vermilion, true, true);
-    this.addBox(tg, x, base + 106, z, 164, 6, 19, dark, true, true);
+    // Lower Mandapam beam & multi-tiered colorful Gopuram tower crown
+    this.addBox(tg, x, base + 76, z, 144, 12, 22, terracotta, true, true);
+    this.addBox(tg, x, base + 89, z, 126, 13, 19, indigo, true, true);
+    this.addBox(tg, x, base + 101, z, 102, 12, 16, terracotta, true, true);
+    this.addBox(tg, x, base + 112, z, 74, 10, 14, saffron, true, true);
+    // Golden Kalasams on top
+    for (const kx of [-20, 0, 20]) {
+      const kalasam = new THREE.Mesh(new THREE.ConeGeometry(4, 14, 10), saffron);
+      kalasam.position.set(x + kx, base + 124, z);
+      kalasam.castShadow = true;
+      tg.add(kalasam);
+    }
+    // Brass Temple Bell under the central arch
+    const bell = new THREE.Mesh(new THREE.ConeGeometry(6.5, 11, 14), saffron);
+    bell.position.set(x, base + 64, z);
+    tg.add(bell);
 
     tg.userData.worldBox = new THREE.Box3(
       new THREE.Vector3(240, 0, 1110),
-      new THREE.Vector3(420, 120, 1165)
+      new THREE.Vector3(420, 136, 1165)
     );
     root.add(tg);
-    this.engine.registerOccludable(tg, [vermilion, dark]);
+    this.engine.registerOccludable(tg, [terracotta, stone, saffron, indigo]);
   }
 
   buildPlaygrounds(root) {
@@ -1056,13 +1097,13 @@ class CitySceneController {
       new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.82 })
     ];
     const sakuraMats = [
-      new THREE.MeshStandardMaterial({ color: 0xf9a8d4, roughness: 0.78 }),
-      new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.78 }),
-      new THREE.MeshStandardMaterial({ color: 0xfbcfe8, roughness: 0.75 })
+      new THREE.MeshStandardMaterial({ color: 0xfde047, roughness: 0.78 }),
+      new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.78 }),
+      new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.75 })
     ];
     const mapleMats = [
-      new THREE.MeshStandardMaterial({ color: 0xfb923c, roughness: 0.82 }),
-      new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.82 }),
+      new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.82 }),
+      new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.82 }),
       new THREE.MeshStandardMaterial({ color: 0xfdba74, roughness: 0.8 })
     ];
 
@@ -1187,9 +1228,9 @@ class CitySceneController {
       });
     }
     const petalMat = new THREE.MeshStandardMaterial({
-      color: 0xfbcfe8,
-      emissive: 0xf9a8d4,
-      emissiveIntensity: 0.3,
+      color: 0xfef3c7,
+      emissive: 0xfde047,
+      emissiveIntensity: 0.35,
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.86

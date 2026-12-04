@@ -67,18 +67,18 @@ const VALID_EMOTES = new Set(['wave', 'heart', 'laugh', 'ramen', 'tea', 'sakura'
 const VALID_VEHICLES = new Set(['none', 'bicycle', 'bike', 'car', 'bus', 'truck', 'police_car', 'police_bike']);
 
 const VENDING_ITEMS = [
-  { name: 'Melon Soda', jp: 'メロンソーダ', emoji: '🍈' },
-  { name: 'Boss Canned Coffee', jp: '缶コーヒー', emoji: '☕' },
-  { name: 'Matcha Latte', jp: '抹茶ラテ', emoji: '🍵' },
-  { name: 'Ramune Soda', jp: 'ラムネ', emoji: '🫧' },
-  { name: 'Yuzu Honey Drink', jp: 'ゆず茶', emoji: '🍋' }
+  { name: 'Tender Coconut (இளநீர்)', jp: 'இளநீர்', emoji: '🥥' },
+  { name: 'Madras Filter Kaapi (பில்டர் காபி)', jp: 'பில்டர் காபி', emoji: '☕' },
+  { name: 'Chilled Rose Milk (ரோஸ் மில்க்)', jp: 'ரோஸ் மில்க்', emoji: '🥛' },
+  { name: 'Madurai Jigarthanda (ஜிகர்தண்டா)', jp: 'ஜிகர்தண்டா', emoji: '🍨' },
+  { name: 'Nannari Sarbath (நன்னாரி சர்பத்)', jp: 'நன்னாரி சர்பத்', emoji: '🍋' }
 ];
 
 const OMIKUJI_FORTUNES = [
-  { rank: 'Daikichi (大吉)', text: 'Great Blessing! A wonderful conversation awaits you tonight.' },
-  { rank: 'Chūkichi (中吉)', text: 'Middle Blessing! Share a bowl of ramen with someone nearby.' },
-  { rank: 'Shōkichi (小吉)', text: 'Small Blessing! Luck smiles upon your next walk under the sakura.' },
-  { rank: 'Kichi (吉)', text: 'Blessing! Calm vibes and friendly faces fill YoruMachi.' }
+  { rank: 'Thirukkural 391 (திருக்குறள்)', text: 'கற்க கசடறக் கற்பவை — Learn flawlessly & walk the path of wisdom tonight.' },
+  { rank: 'Thirukkural 92 (அறம்)', text: 'Sweet words & warm hospitality bring lifelong friendships in Namma Nadu.' },
+  { rank: 'Thirukkural 396 (அறிவு)', text: 'The deeper you explore & learn, the brighter your fortune shines!' },
+  { rank: 'Thirukkural 731 (நாடு)', text: 'Goodness, harmony & joyful faces fill Namma Nadu Tamil City.' }
 ];
 
 function sanitizeText(value, maxLen) {
@@ -283,7 +283,7 @@ function createGameServer(options = {}) {
     const joinNotice = {
       type: 'system',
       id: 'sys_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-      text: `${player.name} arrived in YoruMachi.`,
+      text: `${player.name} arrived in Namma Nadu.`,
       timestamp: Date.now()
     };
     pushHistory(joinNotice);
@@ -554,7 +554,7 @@ function createGameServer(options = {}) {
         'CIVIC_CONDUCT',
         'violation',
         -5,
-        'Slow down! Chat spam violates YoruMachi Civic Conduct.'
+        'Slow down! Chat spam violates Namma Nadu Civic Conduct.'
       );
       return; // anti-spam: max 5 msgs per 2s
     }
@@ -566,7 +566,7 @@ function createGameServer(options = {}) {
         'CIVIC_CONDUCT',
         'violation',
         -5,
-        'Please keep YoruMachi chat polite and respectful!'
+        'Please keep Namma Nadu chat polite and respectful!'
       );
     }
     player.chatTimestamps.push(now);
@@ -662,7 +662,7 @@ function createGameServer(options = {}) {
 
   function maybeTriggerNpcReply(player, text) {
     const lower = text.toLowerCase();
-    const isGreeting = /\b(hi|hello|hey|yo|konnichiwa|konbanwa|ramen|fortune|help|tea|soda|arcade)\b/.test(lower);
+    const isGreeting = /\b(hi|hello|hey|yo|vanakkam|dosa|kaapi|fortune|help|tea|biryani|arcade)\b/.test(lower);
     if (!isGreeting) return;
 
     for (const npc of npcs) {
@@ -744,13 +744,13 @@ function createGameServer(options = {}) {
           'DOCTOR_CHECKUP',
           'reward',
           3,
-          'Dr. Yuki completed your health checkup & gave you a vitamin tonic (+3 Civic pts)!'
+          'Dr. Kavya completed your health checkup & gave you a herbal tonic (+3 Civic pts)!'
         );
       } else if (npc.roleType === 'vendor') {
         const snacks = [
-          { name: 'Hot Takoyaki', emoji: '🐙' },
-          { name: 'Mitarashi Dango', emoji: '🍡' },
-          { name: 'Warm Oden', emoji: '🍢' }
+          { name: 'Crispy Medu Vada', emoji: '🥯' },
+          { name: 'Marina Beach Sundal', emoji: '🫘' },
+          { name: 'Madurai Kari Dosa', emoji: '🥞' }
         ];
         const snack = snacks[Math.floor(Math.random() * snacks.length)];
         player.itemBadge = snack.emoji;
@@ -777,7 +777,7 @@ function createGameServer(options = {}) {
           'PARK_STEWARD',
           'reward',
           2,
-          'Mei-san thanked you for keeping Sakura Park & Koi Pond peaceful (+2 Civic pts)!'
+          'Valli thanked you for keeping Temple Park & Teppakulam Tank peaceful (+2 Civic pts)!'
         );
       } else if (npc.roleType === 'market_vendor') {
         const badge = npc.sellItem || '🛍️';
@@ -897,7 +897,7 @@ function createGameServer(options = {}) {
       broadcast({
         type: 'system',
         id: 'sys_' + Date.now() + '_' + player.id,
-        text: `⛩️ ${player.name} rang the shrine bell and drew ${fortune.rank}: "${fortune.text}"`,
+        text: `🛕 ${player.name} rang the temple bell and drew ${fortune.rank}: "${fortune.text}"`,
         timestamp: Date.now()
       });
       broadcast({
@@ -916,8 +916,8 @@ function createGameServer(options = {}) {
         type: 'police_notice',
         kind: 'service_complete',
         message: paid > 0
-          ? `Vehicle repaired to 100% & ¥${paid.toLocaleString()} in traffic fines settled!`
-          : 'Auto Service: Your vehicle has been restored to 100% health!',
+          ? `Vehicle repaired to 100% & ₹${paid.toLocaleString()} in E-Challan fines settled!`
+          : 'TN Auto Service: Your vehicle has been restored to 100% health!',
         walletYen: player.walletYen,
         finesOwed: player.finesOwed,
         timestamp: Date.now()
@@ -1125,25 +1125,25 @@ function createGameServer(options = {}) {
     }
 
     const actionMap = {
-      station_ticket:  { badge: '🎫', civic: 1, emote: 'sparkle', msg: `${player.name} picked up a Shinkansen Commuter Pass & Ekiben inside ${b.label}!` },
-      eat_ramen:       { badge: '🍜', civic: 0, emote: 'ramen',   msg: `${player.name} slurped a steaming bowl of Tonkotsu Ramen inside ${b.label}!` },
-      sing_karaoke:    { badge: '🎤', civic: 0, emote: 'music',   msg: `🎶 ${player.name} sang a hit J-Pop track inside ${b.label}!` },
-      brew_matcha:     { badge: '🍵', civic: 1, emote: 'tea',     msg: `${player.name} enjoyed whisked Uji Matcha tea inside ${b.label}.` },
-      buy_konbini:     { badge: '🍙', civic: 0, emote: 'sparkle', msg: `${player.name} grabbed fresh Salmon Onigiri & Boss Coffee at ${b.label}!` },
-      play_arcade:     { badge: '🕹️', civic: 0, emote: 'laugh',   msg: `${player.name} set a high score on the neon rhythm machine inside ${b.label}!` },
-      read_manga:      { badge: '📚', civic: 1, emote: 'tea',     msg: `${player.name} read classic manga volumes inside ${b.label}.` },
-      shrine_prayer:   { badge: '⛩️', civic: 3, emote: 'sakura',  msg: `⛩️ ${player.name} offered a respectful prayer inside ${b.label} (+3 Civic pts).` },
-      hotel_checkin:   { badge: '🛎️', civic: 1, emote: 'sparkle', msg: `${player.name} checked into ${b.label} concierge desk.` },
-      hotel_rest:      { badge: '🛏️', civic: 3, emote: 'heart',   msg: `${player.name} rested in a luxury suite inside ${b.label} (+3 Civic pts)!` },
-      school_study:    { badge: '📝', civic: 2, emote: 'sparkle', msg: `${player.name} studied Japanese notes at ${b.label} (+2 Civic pts)!` },
-      tower_espresso:  { badge: '☕', civic: 0, emote: 'tea',     msg: `${player.name} ordered a Kyoto Espresso inside ${b.label}.` },
-      buy_market:      { badge: '🧺', civic: 1, emote: 'heart',   msg: `${player.name} shopped fresh goods inside ${b.label}!` },
+      station_ticket:  { badge: '🎫', civic: 1, emote: 'sparkle', msg: `${player.name} picked up a Chennai Metro & Southern Railway Pass inside ${b.label}!` },
+      eat_ramen:       { badge: '🍽️', civic: 0, emote: 'ramen',   msg: `${player.name} enjoyed a hot Ghee Roast Dosa & Sambar meal inside ${b.label}!` },
+      sing_karaoke:    { badge: '🎤', civic: 0, emote: 'music',   msg: `🎶 ${player.name} sang a hit Tamil Kollywood melody inside ${b.label}!` },
+      brew_matcha:     { badge: '☕', civic: 1, emote: 'tea',     msg: `${player.name} sipped frothy Kumbakonam Degree Filter Kaapi inside ${b.label}.` },
+      buy_konbini:     { badge: '🥥', civic: 0, emote: 'sparkle', msg: `${player.name} picked up fresh snacks & Tender Coconut inside ${b.label}!` },
+      play_arcade:     { badge: '🕹️', civic: 0, emote: 'laugh',   msg: `${player.name} set a high score on the gaming arcade inside ${b.label}!` },
+      read_manga:      { badge: '📚', civic: 1, emote: 'tea',     msg: `${player.name} read Ponniyin Selvan & classic Tamil literature inside ${b.label}.` },
+      shrine_prayer:   { badge: '🛕', civic: 3, emote: 'sakura',  msg: `🛕 ${player.name} offered a respectful prayer inside ${b.label} (+3 Civic pts).` },
+      hotel_checkin:   { badge: '🛎️', civic: 1, emote: 'sparkle', msg: `${player.name} checked into ${b.label} reception desk.` },
+      hotel_rest:      { badge: '🛏️', civic: 3, emote: 'heart',   msg: `${player.name} rested in a Chettinad luxury suite inside ${b.label} (+3 Civic pts)!` },
+      school_study:    { badge: '📝', civic: 2, emote: 'sparkle', msg: `${player.name} studied Tamil literature & science notes at ${b.label} (+2 Civic pts)!` },
+      tower_espresso:  { badge: '☕', civic: 0, emote: 'tea',     msg: `${player.name} ordered a fresh Madras Filter Kaapi inside ${b.label}.` },
+      buy_market:      { badge: '🧺', civic: 1, emote: 'heart',   msg: `${player.name} shopped fresh Tamil Nadu produce inside ${b.label}!` },
       doctor_heal:     { badge: '🩺', civic: 3, emote: 'heart',   msg: `🩺 ${player.name} completed a medical checkup inside ${b.label} (+3 Civic pts)!` },
-      police_terminal: { badge: '🚓', civic: 2, emote: 'sparkle', msg: `🚓 ${player.name} reviewed city traffic dispatch logs inside ${b.label} (+2 Civic pts).` },
+      police_terminal: { badge: '🚓', civic: 2, emote: 'sparkle', msg: `🚓 ${player.name} reviewed TN traffic patrol dispatch logs inside ${b.label} (+2 Civic pts).` },
       wash_freshen:    { badge: '🛁', civic: 1, emote: 'sparkle', msg: `${player.name} freshened up inside the ${b.label} restroom.` },
       inspect_storage: { badge: '📦', civic: 1, emote: 'sparkle', msg: `${player.name} inspected inventory crates in the ${b.label} Storage Room.` },
-      upper_view:      { badge: '🍵', civic: 1, emote: 'tea',     msg: `${player.name} relaxed at the ${BuildingInteriors.getFloorLabel(layout, st.floor)} lounge in ${b.label}.` },
-      rooftop_view:    { badge: '🌃', civic: 2, emote: 'sparkle', msg: `🌃 ${player.name} admired the Tokyo skyline from the ${b.label} Rooftop Terrace (+2 Civic pts)!` }
+      upper_view:      { badge: '☕', civic: 1, emote: 'tea',     msg: `${player.name} relaxed at the ${BuildingInteriors.getFloorLabel(layout, st.floor)} lounge in ${b.label}.` },
+      rooftop_view:    { badge: '🌃', civic: 2, emote: 'sparkle', msg: `🌃 ${player.name} admired the Chennai & Marina skyline from the ${b.label} Rooftop Terrace (+2 Civic pts)!` }
     };
     const cfg = actionMap[st.action] || { badge: st.icon || '✨', civic: 0, emote: 'sparkle', msg: `${player.name} interacted inside ${b.label}.` };
     player.itemBadge = cfg.badge;
@@ -1212,7 +1212,7 @@ function createGameServer(options = {}) {
     const leaveNotice = {
       type: 'system',
       id: 'sys_' + Date.now() + '_' + id,
-      text: `${player.name} left YoruMachi.`,
+      text: `${player.name} left Namma Nadu.`,
       timestamp: Date.now()
     };
     pushHistory(leaveNotice);
@@ -1551,7 +1551,7 @@ if (require.main === module) {
   const port = Number(process.env.PORT) || 3000;
   const game = createGameServer();
   game.httpServer.listen(port, () => {
-    console.log(`YoruMachi Japanese City Chat Game running at http://localhost:${port}`);
+    console.log(`Namma Nadu Tamil Nadu 3D City Game running at http://localhost:${port}`);
   });
 }
 

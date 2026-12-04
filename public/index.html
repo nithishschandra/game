@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>YoruMachi 夜街 — Japanese City Social Chat Game</title>
+  <title>Namma Nadu தமிழ் நகர் — Tamil Nadu 3D City Social Game</title>
   <link rel="stylesheet" href="/styles.css" />
   <script type="importmap">
     {
@@ -23,8 +23,8 @@
       <div class="hud-pill district-badge">
         <span class="dot-live"></span>
         <div>
-          <div id="zoneJp" class="jp-title">夜街駅前交差点</div>
-          <div id="zoneEn" class="en-subtitle">YoruMachi Station Crossing</div>
+          <div id="zoneJp" class="jp-title">சென்னை சென்ட்ரல் சந்திப்பு</div>
+          <div id="zoneEn" class="en-subtitle">Chennai Central Crossing</div>
         </div>
       </div>
 
@@ -38,7 +38,7 @@
           <span id="speedBadge" class="speed-badge">0 <small>km/h</small></span>
           <span id="roadLimitBadge" class="limit-badge">50</span>
           <span id="wantedStarsBadge" class="wanted-badge level-0" title="Wanted Level">☆☆☆☆☆</span>
-          <span id="finesBadge" class="fines-badge hidden" title="Unpaid traffic fines">¥0</span>
+          <span id="finesBadge" class="fines-badge hidden" title="Unpaid traffic fines">₹0</span>
           <span id="vehHpBadge" class="veh-hp-badge hidden" title="Vehicle structural integrity">🔧 100%</span>
           <button id="payFinesBtn" class="mini-hud-btn hidden" title="Pay unpaid fines">Pay</button>
           <button id="repairVehBtn" class="mini-hud-btn hidden" title="Emergency tow &amp; repair">Fix</button>
@@ -57,10 +57,10 @@
 
         <select id="landmarkSelect" class="hud-select" title="Fast travel to district">
           <option value="">🗺️ Jump to District...</option>
-          <option value="station">🚉 Station Crossing</option>
-          <option value="yokocho">🏮 Omoide Lantern Alley</option>
-          <option value="shrine">⛩️ Sakura Shrine &amp; Koi Pond</option>
-          <option value="arcade">🎮 Konbini &amp; Arcade Plaza</option>
+          <option value="station">🚉 Chennai Central Crossing</option>
+          <option value="yokocho">🍛 Mylapore Food Street</option>
+          <option value="shrine">🛕 Kapaleeshwarar Temple &amp; Park</option>
+          <option value="arcade">🛍️ T. Nagar Ranganathan Plaza</option>
         </select>
 
         <button id="rulesToggle" class="hud-btn" title="City Rules &amp; Service Users">⚖️ Rules</button>
@@ -118,9 +118,9 @@
         <button class="emote-btn" data-emote="wave" title="Wave">👋</button>
         <button class="emote-btn" data-emote="heart" title="Heart">❤️</button>
         <button class="emote-btn" data-emote="laugh" title="Laugh">😂</button>
-        <button class="emote-btn" data-emote="ramen" title="Ramen">🍜</button>
-        <button class="emote-btn" data-emote="tea" title="Matcha">🍵</button>
-        <button class="emote-btn" data-emote="sakura" title="Sakura">🌸</button>
+        <button class="emote-btn" data-emote="ramen" title="Dosa & Meals">🍛</button>
+        <button class="emote-btn" data-emote="tea" title="Filter Kaapi">☕</button>
+        <button class="emote-btn" data-emote="sakura" title="Jasmine">🌼</button>
         <button class="emote-btn" data-emote="music" title="Music">🎵</button>
         <button class="emote-btn" data-emote="sparkle" title="Sparkle">✨</button>
       </div>
@@ -166,9 +166,9 @@
     <div id="joinOverlay">
       <div class="join-card glass-panel">
         <div class="join-hero">
-          <div class="join-badge">夜街 • YORUMACHI ONLINE</div>
-          <h1>Enter the Japanese City</h1>
-          <p>Create your character, explore Shibuya Crossing, Omoide Ramen Alley &amp; Sakura Shrine, and chat live with other players.</p>
+          <div class="join-badge">தமிழ் நகர் • NAMMA NADU ONLINE</div>
+          <h1>Enter the Tamil Nadu City</h1>
+          <p>Create your character, explore Chennai Central, Mylapore Food Street &amp; Kapaleeshwarar Temple, and chat live with other players.</p>
         </div>
 
         <div class="join-body">
@@ -181,7 +181,7 @@
             <div class="form-row">
               <label>
                 Character Name
-                <input id="nameInput" type="text" maxlength="18" placeholder="e.g. Haruka" required />
+                <input id="nameInput" type="text" maxlength="18" placeholder="e.g. Karthik" required />
               </label>
 
               <label>
@@ -199,18 +199,18 @@
               <label>
                 Outfit Style
                 <select id="outfitSelect">
-                  <option value="hoodie">Street Hoodie</option>
+                  <option value="hoodie">Casual Hoodie</option>
                   <option value="seifuku">School Uniform</option>
-                  <option value="yukata">Festival Yukata</option>
-                  <option value="techwear">Shibuya Techwear</option>
-                  <option value="cafe">Kissaten Apron</option>
-                  <option value="shrine">Shrine Hakama</option>
-                  <option value="police">Police Officer</option>
+                  <option value="yukata">Silk Saree / Veshti</option>
+                  <option value="techwear">Chennai Streetwear</option>
+                  <option value="cafe">Filter Kaapi Apron</option>
+                  <option value="shrine">Traditional Temple Attire</option>
+                  <option value="police">TN Police Officer</option>
                   <option value="doctor">Medical Doctor</option>
-                  <option value="vendor">Street Vendor</option>
+                  <option value="vendor">Market Vendor</option>
                   <option value="parcel">Parcel Courier</option>
                   <option value="ranger">Park Inspector</option>
-                  <option value="worker">City Worker / Sweeper</option>
+                  <option value="worker">Corporation Worker</option>
                 </select>
               </label>
 
@@ -231,10 +231,10 @@
                 Accessory
                 <select id="accessorySelect">
                   <option value="headphones">Headphones</option>
-                  <option value="catears">Neko Ears</option>
-                  <option value="kitsune">Kitsune Mask</option>
+                  <option value="catears">Festive Hairpin</option>
+                  <option value="kitsune">Temple Folk Mask</option>
                   <option value="glasses">Glasses</option>
-                  <option value="ribbon">Ribbon</option>
+                  <option value="ribbon">Jasmine Ribbon</option>
                   <option value="police_cap">Police Cap</option>
                   <option value="parcel_cap">Courier Cap</option>
                   <option value="hardhat">Safety Hardhat</option>
@@ -244,7 +244,7 @@
 
               <label>
                 Status Mood
-                <input id="statusInput" type="text" maxlength="30" placeholder="Chilling in Tokyo" />
+                <input id="statusInput" type="text" maxlength="30" placeholder="Chilling in Marina Beach" />
               </label>
             </div>
 
@@ -259,7 +259,7 @@
               </label>
             </div>
 
-            <button type="submit" class="enter-btn">Enter YoruMachi 🏮</button>
+            <button type="submit" class="enter-btn">Enter Namma Nadu 🛕</button>
           </form>
         </div>
       </div>

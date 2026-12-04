@@ -74,7 +74,7 @@ test('HTTP endpoints serve game shell, world-data, and health', async () => {
     const indexRes = await fetch(`http://127.0.0.1:${port}/`);
     assert.equal(indexRes.status, 200);
     const html = await indexRes.text();
-    assert.match(html, /YoruMachi/);
+    assert.match(html, /Namma Nadu/);
 
     const worldRes = await fetch(`http://127.0.0.1:${port}/js/world-data.js`);
     assert.equal(worldRes.status, 200);
