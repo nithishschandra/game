@@ -1326,7 +1326,20 @@
     if (hit) {
       const clampedX = Math.max(16, Math.min(WORLD_WIDTH - 16, hit.x));
       const clampedY = Math.max(16, Math.min(WORLD_HEIGHT - 16, hit.z));
-      walkTarget = resolveCollisions(clampedX, clampedY);
+      const BI = window.BuildingInteriors;
+      const doorClickBldg = BI && (!me || (me.vehicle || 'none') === 'none')
+        ? BI.findDoorwayBuilding(BUILDINGS, clampedX, clampedY, 36)
+        : null;
+      if (doorClickBldg) {
+        const dl = BI.getBuildingLayout(doorClickBldg);
+        if (me && Math.hypot(me.x - dl.door.x, me.y - dl.door.y) <= 50) {
+          sendPacket({ type: 'interact', targetId: `door_enter:${doorClickBldg.id}` });
+          return;
+        }
+        walkTarget = { x: dl.door.x, y: dl.door.y - 10 };
+      } else {
+        walkTarget = resolveCollisions(clampedX, clampedY);
+      }
     }
   });
 

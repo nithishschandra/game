@@ -484,93 +484,104 @@ class CitySceneController {
       return false;
     };
 
+    const spawnVintageLamp = (lx, lz, armDir) => {
+      const base = getGroundHeight(lx, lz);
+      const lampGrp = new THREE.Group();
+      lampGrp.position.set(lx, base, lz);
+      if (armDir < 0) lampGrp.rotation.y = Math.PI;
+
+      const ped = new THREE.Mesh(pedGeo, lampIronMat);
+      ped.castShadow = true;
+      ped.receiveShadow = true;
+      lampGrp.add(ped);
+
+      const shaft = new THREE.Mesh(shaftGeo, lampIronMat);
+      shaft.position.y = 39.5;
+      shaft.castShadow = true;
+      lampGrp.add(shaft);
+
+      for (const cy of [18.0, 42.0, 59.5]) {
+        const collar = new THREE.Mesh(collarGeo, lampBrassMat);
+        collar.rotation.x = Math.PI / 2;
+        collar.position.y = cy;
+        lampGrp.add(collar);
+      }
+
+      const topBall = new THREE.Mesh(capBallGeo, lampBrassMat);
+      topBall.position.y = 62.0;
+      const topSpire = new THREE.Mesh(finialGeo, lampBrassMat);
+      topSpire.position.y = 65.2;
+      lampGrp.add(topBall, topSpire);
+
+      const swanArm = new THREE.Mesh(armGeo, lampIronMat);
+      swanArm.castShadow = true;
+      lampGrp.add(swanArm);
+
+      const scroll = new THREE.Mesh(scrollRingGeo, lampBrassMat);
+      scroll.rotation.y = Math.PI / 2;
+      scroll.position.set(0, 62.6, 5.2);
+      lampGrp.add(scroll);
+
+      const lHeadY = 58.6;
+      const lHeadZ = 16.8;
+      const hood = new THREE.Mesh(hoodGeo, lampIronMat);
+      hood.position.set(0, lHeadY + 3.2, lHeadZ);
+      const hoodCrown = new THREE.Mesh(finialGeo, lampBrassMat);
+      hoodCrown.scale.setScalar(0.75);
+      hoodCrown.position.set(0, lHeadY + 9.2, lHeadZ);
+
+      const glassCage = new THREE.Mesh(cageGlassGeo, lanternGlassMat);
+      glassCage.position.set(0, lHeadY, lHeadZ);
+      const innerMantle = new THREE.Mesh(mantleGeo, lampCoreMat);
+      innerMantle.scale.set(0.95, 1.35, 0.95);
+      innerMantle.position.set(0, lHeadY, lHeadZ);
+
+      const baseCap = new THREE.Mesh(cageCapBottomGeo, lampIronMat);
+      baseCap.rotation.x = Math.PI;
+      baseCap.position.set(0, lHeadY - 4.4, lHeadZ);
+      const dropBall = new THREE.Mesh(capBallGeo, lampBrassMat);
+      dropBall.scale.setScalar(0.65);
+      dropBall.position.set(0, lHeadY - 6.0, lHeadZ);
+
+      lampGrp.add(hood, hoodCrown, glassCage, innerMantle, baseCap, dropBall);
+
+      for (let r = 0; r < 6; r++) {
+        const ang = (r * Math.PI) / 3;
+        const rib = new THREE.Mesh(ribGeo, lampIronMat);
+        rib.position.set(Math.sin(ang) * 3.7, lHeadY, lHeadZ + Math.cos(ang) * 3.7);
+        rib.rotation.x = -Math.cos(ang) * 0.21;
+        rib.rotation.z = Math.sin(ang) * 0.21;
+        lampGrp.add(rib);
+      }
+
+      const halo = new THREE.Mesh(groundHaloGeo, lampHaloMat);
+      halo.rotation.x = -Math.PI / 2;
+      halo.position.set(0, 0.24, lHeadZ);
+      lampGrp.add(halo);
+
+      root.add(lampGrp);
+    };
+
     for (const hSt of STREETS) {
       if (hSt.orient !== 'h' || !hSt.isMain) continue;
       const roadMidY = hSt.y + hSt.h * 0.5;
       for (let lx = 240; lx < WORLD_WIDTH - 120; lx += 440) {
         if (isInsideCrossStreet(lx)) continue;
         for (const lz of [hSt.y - 9, hSt.y + hSt.h + 9]) {
-          const base = getGroundHeight(lx, lz);
-          const armDir = lz < roadMidY ? 1 : -1;
-          const lampGrp = new THREE.Group();
-          lampGrp.position.set(lx, base, lz);
-          if (armDir < 0) lampGrp.rotation.y = Math.PI;
-
-          const ped = new THREE.Mesh(pedGeo, lampIronMat);
-          ped.castShadow = true;
-          ped.receiveShadow = true;
-          lampGrp.add(ped);
-
-          const shaft = new THREE.Mesh(shaftGeo, lampIronMat);
-          shaft.position.y = 39.5;
-          shaft.castShadow = true;
-          lampGrp.add(shaft);
-
-          for (const cy of [18.0, 42.0, 59.5]) {
-            const collar = new THREE.Mesh(collarGeo, lampBrassMat);
-            collar.rotation.x = Math.PI / 2;
-            collar.position.y = cy;
-            lampGrp.add(collar);
-          }
-
-          const topBall = new THREE.Mesh(capBallGeo, lampBrassMat);
-          topBall.position.y = 62.0;
-          const topSpire = new THREE.Mesh(finialGeo, lampBrassMat);
-          topSpire.position.y = 65.2;
-          lampGrp.add(topBall, topSpire);
-
-          const swanArm = new THREE.Mesh(armGeo, lampIronMat);
-          swanArm.castShadow = true;
-          lampGrp.add(swanArm);
-
-          const scroll = new THREE.Mesh(scrollRingGeo, lampBrassMat);
-          scroll.rotation.y = Math.PI / 2;
-          scroll.position.set(0, 62.6, 5.2);
-          lampGrp.add(scroll);
-
-          // Hexagonal Crowned Lantern Assembly suspended from swan neck (z = 16.8)
-          const lHeadY = 58.6;
-          const lHeadZ = 16.8;
-          const hood = new THREE.Mesh(hoodGeo, lampIronMat);
-          hood.position.set(0, lHeadY + 3.2, lHeadZ);
-          const hoodCrown = new THREE.Mesh(finialGeo, lampBrassMat);
-          hoodCrown.scale.setScalar(0.75);
-          hoodCrown.position.set(0, lHeadY + 9.2, lHeadZ);
-
-          const glassCage = new THREE.Mesh(cageGlassGeo, lanternGlassMat);
-          glassCage.position.set(0, lHeadY, lHeadZ);
-          const innerMantle = new THREE.Mesh(mantleGeo, lampCoreMat);
-          innerMantle.scale.set(0.95, 1.35, 0.95);
-          innerMantle.position.set(0, lHeadY, lHeadZ);
-
-          const baseCap = new THREE.Mesh(cageCapBottomGeo, lampIronMat);
-          baseCap.rotation.x = Math.PI;
-          baseCap.position.set(0, lHeadY - 4.4, lHeadZ);
-          const dropBall = new THREE.Mesh(capBallGeo, lampBrassMat);
-          dropBall.scale.setScalar(0.65);
-          dropBall.position.set(0, lHeadY - 6.0, lHeadZ);
-
-          lampGrp.add(hood, hoodCrown, glassCage, innerMantle, baseCap, dropBall);
-
-          // 6 wrought-iron lantern frame mullions
-          for (let r = 0; r < 6; r++) {
-            const ang = (r * Math.PI) / 3;
-            const rib = new THREE.Mesh(ribGeo, lampIronMat);
-            rib.position.set(Math.sin(ang) * 3.7, lHeadY, lHeadZ + Math.cos(ang) * 3.7);
-            rib.rotation.x = -Math.cos(ang) * 0.21;
-            rib.rotation.z = Math.sin(ang) * 0.21;
-            lampGrp.add(rib);
-          }
-
-          // Warm golden ambient ground light pool beneath each vintage lamp
-          const halo = new THREE.Mesh(groundHaloGeo, lampHaloMat);
-          halo.rotation.x = -Math.PI / 2;
-          halo.position.set(0, 0.24, lHeadZ);
-          lampGrp.add(halo);
-
-          root.add(lampGrp);
+          spawnVintageLamp(lx, lz, lz < roadMidY ? 1 : -1);
         }
       }
+    }
+
+    // Heritage plaza & district lamps clearly visible from Station Crossing & Yokocho
+    for (const [plx, plz, pdir] of [
+      [140, 342, 1],
+      [602, 342, 1],
+      [985, 342, 1],
+      [1210, 315, 1],
+      [1725, 315, 1]
+    ]) {
+      spawnVintageLamp(plx, plz, pdir);
     }
 
     // 3. 112 Buildings with PBR Concrete / Wood / Kawara Roofs / Shop Interiors & Reflection Glass
@@ -741,11 +752,13 @@ class CitySceneController {
       }
 
       // Inviting Front Glass Double-Door Entrance & Welcome Mat
+      const doorLayout = window.BuildingInteriors ? window.BuildingInteriors.getBuildingLayout(b) : null;
+      const doorX = doorLayout ? doorLayout.door.x : cx;
       const doorW = Math.min(34, Math.max(22, b.w * 0.26));
       const doorMat = new THREE.MeshPhysicalMaterial({
         color: 0xe0f2fe,
         emissive: 0x38bdf8,
-        emissiveIntensity: 0.32,
+        emissiveIntensity: 0.42,
         roughness: 0.1,
         metalness: 0.2,
         transparent: true,
@@ -753,20 +766,20 @@ class CitySceneController {
       });
       doorMat.userData = { baseTransparent: true, baseOpacity: 0.72, baseDepthWrite: true };
       occludeMats.push(doorMat);
-      this.glowMaterials.push({ mat: doorMat, base: 0.32, minDay: 0.15 });
+      this.glowMaterials.push({ mat: doorMat, base: 0.42, minDay: 0.18 });
       const doorFrameMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.7, roughness: 0.3 });
       doorFrameMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
       occludeMats.push(doorFrameMat);
-      this.addBox(bGroup, cx, base + 13, b.y + b.h + 1.45, doorW + 4, 26, 1.4, doorFrameMat, false, false);
-      this.addBox(bGroup, cx, base + 12, b.y + b.h + 1.8, doorW, 23, 0.8, doorMat, false, false);
-      this.addBox(bGroup, cx, base + 12, b.y + b.h + 2.1, 1.2, 23, 0.8, doorFrameMat, false, false);
+      this.addBox(bGroup, doorX, base + 13, b.y + b.h + 1.45, doorW + 4, 26, 1.4, doorFrameMat, false, false);
+      this.addBox(bGroup, doorX, base + 12, b.y + b.h + 1.8, doorW, 23, 0.8, doorMat, false, false);
+      this.addBox(bGroup, doorX, base + 12, b.y + b.h + 2.1, 1.2, 23, 0.8, doorFrameMat, false, false);
       const matMat = new THREE.MeshStandardMaterial({
         color: new THREE.Color(b.accent || '#38bdf8'),
         emissive: new THREE.Color(b.accent || '#38bdf8'),
-        emissiveIntensity: 0.45,
+        emissiveIntensity: 0.55,
         roughness: 0.8
       });
-      this.addBox(bGroup, cx, base + 0.5, b.y + b.h + 8.5, doorW + 4, 0.7, 11, matMat, false, true);
+      this.addBox(bGroup, doorX, base + 0.5, b.y + b.h + 8.5, doorW + 4, 0.7, 11, matMat, false, true);
 
       // Upper floor reflective lit windows
       const floors = Math.max(1, Math.floor((bh - 34) / 42));
