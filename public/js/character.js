@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { getOutfitFabricMaterialProps } from './pbr-materials.js';
+import { buildRealisticVehicle } from './vehicles.js';
 
 const EMOTE_ICONS = {
   wave: '👋',
@@ -325,222 +326,6 @@ function buildWorkProp(c) {
   return g.children.length > 0 ? g : null;
 }
 
-function buildRealisticVehicle(vehicleType, accentColor) {
-  const g = new THREE.Group();
-  const isPoliceCar = vehicleType === 'police_car';
-  const isAmbulance = vehicleType === 'ambulance';
-  const isBus = vehicleType === 'bus';
-  const isTruck = vehicleType === 'truck';
-  const isCar = vehicleType === 'car' || isPoliceCar;
-  const isPoliceBike = vehicleType === 'police_bike';
-  const isBike = vehicleType === 'bike' || isPoliceBike;
-  const isBicycle = vehicleType === 'bicycle';
-
-  const tireMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.88, metalness: 0.05 });
-  const rimMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.22, metalness: 0.88 });
-  const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x38bdf8,
-    roughness: 0.08,
-    metalness: 0.1,
-    clearcoat: 1.0,
-    transparent: true,
-    opacity: 0.65
-  });
-  const headLightMat = new THREE.MeshStandardMaterial({
-    color: 0xfef9c3,
-    emissive: 0xfef08a,
-    emissiveIntensity: 1.5
-  });
-  const tailLightMat = new THREE.MeshStandardMaterial({
-    color: 0xf87171,
-    emissive: 0xef4444,
-    emissiveIntensity: 1.4
-  });
-
-  const headLights = [];
-  let bumperMesh = null;
-  let windshieldMesh = null;
-  let chassisMesh = null;
-
-  if (isCar || isAmbulance || isBus || isTruck) {
-    const paintHex = (isPoliceCar || isAmbulance) ? '#f8fafc' : isBus ? '#10b981' : isTruck ? '#1e3a8a' : (accentColor || '#38bdf8');
-    const bodyPaint = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(paintHex),
-      roughness: 0.24,
-      metalness: 0.32,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.08
-    });
-    const darkTrim = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45, metalness: 0.2 });
-    const vehW = isBus ? 27 : isTruck ? 25 : 24;
-    const vehL = isBus ? 64 : isTruck ? 56 : isAmbulance ? 48 : 44;
-    const bodyH = isBus ? 22 : isAmbulance ? 16 : 9;
-
-    chassisMesh = new THREE.Mesh(new THREE.BoxGeometry(vehW, bodyH, vehL), bodyPaint);
-    chassisMesh.position.set(0, 4.5 + bodyH * 0.5, 0);
-    chassisMesh.castShadow = true;
-    chassisMesh.receiveShadow = true;
-    g.add(chassisMesh);
-
-    if (isPoliceCar) {
-      const lowerSide = new THREE.Mesh(new THREE.BoxGeometry(vehW + 0.3, 4.6, vehL + 0.2), darkTrim);
-      lowerSide.position.set(0, 5.4, 0);
-      g.add(lowerSide);
-    }
-    if (isAmbulance) {
-      const redStripe = new THREE.Mesh(new THREE.BoxGeometry(vehW + 0.4, 3.0, vehL + 0.2), new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.35 }));
-      redStripe.position.set(0, 12.5, 0);
-      g.add(redStripe);
-    }
-
-    if (isTruck) {
-      const cargo = new THREE.Mesh(new THREE.BoxGeometry(vehW - 0.5, 16, vehL * 0.64), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.55 }));
-      cargo.position.set(0, 17, -vehL * 0.16);
-      cargo.castShadow = true;
-      g.add(cargo);
-    } else if (!isBus) {
-      const cabin = new THREE.Mesh(new THREE.BoxGeometry(vehW - 3.5, 7.5, vehL * 0.5), bodyPaint);
-      cabin.position.set(0, 15.2, -2);
-      cabin.castShadow = true;
-      g.add(cabin);
-    }
-
-    windshieldMesh = new THREE.Mesh(new THREE.BoxGeometry(vehW - 4.4, isBus ? 9 : 6.2, isBus ? vehL - 4 : vehL * 0.52), glassMat);
-    windshieldMesh.position.set(0, isBus ? 18 : 15.2, isBus ? 0 : isTruck ? 12 : -2);
-    g.add(windshieldMesh);
-
-    bumperMesh = new THREE.Mesh(new THREE.BoxGeometry(vehW + 0.8, 3.2, 3.2), darkTrim);
-    bumperMesh.position.set(0, 4.8, vehL * 0.5 + 0.6);
-    g.add(bumperMesh);
-
-    const wheelZs = isBus || isTruck ? [-vehL * 0.34, vehL * 0.34] : [-13.5, 13.5];
-    for (const sx of [-(vehW * 0.48), vehW * 0.48]) {
-      for (const sz of wheelZs) {
-        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.8, 3.0, 16), tireMat);
-        wheel.rotation.z = Math.PI / 2;
-        wheel.position.set(sx, 4.8, sz);
-        wheel.castShadow = true;
-        const hub = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 3.2, 12), rimMat);
-        hub.rotation.z = Math.PI / 2;
-        hub.position.set(sx, 4.8, sz);
-        g.add(wheel, hub);
-      }
-    }
-
-    for (const sx of [-vehW * 0.32, vehW * 0.32]) {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.0, 1.0), headLightMat.clone());
-      hl.position.set(sx, 8.2, vehL * 0.5 + 0.3);
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.0, 1.0), tailLightMat);
-      tl.position.set(sx, 8.2, -(vehL * 0.5 + 0.3));
-      g.add(hl, tl);
-      headLights.push(hl);
-    }
-
-    if (isPoliceCar || isAmbulance) {
-      const redMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 1.8 });
-      const blueMat = new THREE.MeshStandardMaterial({ color: isAmbulance ? 0xffffff : 0x3b82f6, emissive: isAmbulance ? 0xf8fafc : 0x3b82f6, emissiveIntensity: 1.8 });
-      const barBase = new THREE.Mesh(new THREE.BoxGeometry(13, 1.4, 3.2), darkTrim);
-      barBase.position.set(0, isAmbulance ? 21.2 : 19.6, isAmbulance ? 14 : -1);
-      const redBeacon = new THREE.Mesh(new THREE.BoxGeometry(5.5, 1.8, 3.0), redMat);
-      redBeacon.position.set(-3.4, isAmbulance ? 22.0 : 20.4, isAmbulance ? 14 : -1);
-      const blueBeacon = new THREE.Mesh(new THREE.BoxGeometry(5.5, 1.8, 3.0), blueMat);
-      blueBeacon.position.set(3.4, isAmbulance ? 22.0 : 20.4, isAmbulance ? 14 : -1);
-      g.add(barBase, redBeacon, blueBeacon);
-      g.userData.redBeacon = redBeacon;
-      g.userData.blueBeacon = blueBeacon;
-    }
-  } else if (isBike || isBicycle) {
-    const paintHex = isPoliceBike ? '#f8fafc' : (accentColor || '#38bdf8');
-    const frameMat = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(paintHex),
-      roughness: 0.25,
-      metalness: 0.45,
-      clearcoat: 0.9
-    });
-    const rWheel = isBicycle ? 5.2 : 5.6;
-    const tWheel = isBicycle ? 1.2 : 2.5;
-    for (const wz of [-10, 10.5]) {
-      const w = new THREE.Mesh(new THREE.TorusGeometry(rWheel - 1.2, tWheel * 0.55, 10, 20), tireMat);
-      w.rotation.y = Math.PI / 2;
-      w.position.set(0, rWheel, wz);
-      w.castShadow = true;
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(rWheel - 2.3, 0.45, 8, 16), rimMat);
-      rim.rotation.y = Math.PI / 2;
-      rim.position.set(0, rWheel, wz);
-      g.add(w, rim);
-    }
-    const body = new THREE.Mesh(new THREE.BoxGeometry(isBicycle ? 2.2 : 5.5, isBicycle ? 2.4 : 6.0, 20), frameMat);
-    body.position.set(0, isBicycle ? 8.8 : 9.4, 0);
-    body.castShadow = true;
-    const steer = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 10, 8), rimMat);
-    steer.rotation.z = Math.PI / 2;
-    steer.position.set(0, 14.5, 8.2);
-    g.add(body, steer);
-
-    if (isBike) {
-      const hl = new THREE.Mesh(new THREE.SphereGeometry(1.6, 10, 8), headLightMat.clone());
-      hl.position.set(0, 12.2, 11.4);
-      g.add(hl);
-      headLights.push(hl);
-    }
-    if (isPoliceBike) {
-      const redMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 1.8 });
-      const blueMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x3b82f6, emissiveIntensity: 1.8 });
-      const rb = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.0, 2.2), redMat);
-      rb.position.set(-2.4, 15.2, 8.2);
-      const bb = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.0, 2.2), blueMat);
-      bb.position.set(2.4, 15.2, 8.2);
-      g.add(rb, bb);
-      g.userData.redBeacon = rb;
-      g.userData.blueBeacon = bb;
-    }
-  }
-
-  // Damage visual overlays (scratches, crack overlay, smoke clouds, sparks)
-  const scratchGroup = new THREE.Group();
-  const scuffMat = new THREE.MeshBasicMaterial({ color: 0x0f172a, transparent: true, opacity: 0.72 });
-  for (let i = 0; i < 4; i++) {
-    const sc = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.8, 12), scuffMat);
-    sc.position.set((i % 2 === 0 ? 12.2 : -12.2), 7 + i * 0.8, (i - 1.5) * 6);
-    sc.rotation.x = 0.2;
-    scratchGroup.add(sc);
-  }
-  scratchGroup.visible = false;
-  g.add(scratchGroup);
-
-  const smokeGroup = new THREE.Group();
-  const smokeMat = new THREE.MeshStandardMaterial({ color: 0x475569, transparent: true, opacity: 0.65, roughness: 0.95 });
-  const smokePuffs = [];
-  for (let i = 0; i < 4; i++) {
-    const puff = new THREE.Mesh(new THREE.SphereGeometry(2.8, 8, 6), smokeMat);
-    puff.position.set((i - 1.5) * 2.2, 16 + i * 3.5, 16);
-    smokeGroup.add(puff);
-    smokePuffs.push(puff);
-  }
-  smokeGroup.visible = false;
-  g.add(smokeGroup);
-
-  const sparkMesh = new THREE.Mesh(
-    new THREE.OctahedronGeometry(2.6, 0),
-    new THREE.MeshBasicMaterial({ color: 0xfacc15 })
-  );
-  sparkMesh.position.set(0, 12, 20);
-  sparkMesh.visible = false;
-  g.add(sparkMesh);
-
-  g.userData.damageVisuals = {
-    bumperMesh,
-    windshieldMesh,
-    headLights,
-    scratchGroup,
-    smokeGroup,
-    smokePuffs,
-    sparkMesh
-  };
-
-  return g;
-}
-
 const _aimPosA = new THREE.Vector3();
 const _aimPosB = new THREE.Vector3();
 const _aimCurDir = new THREE.Vector3();
@@ -844,6 +629,16 @@ class CharacterRigInstance {
     }
 
     if (this.vehicleMesh) {
+      // Spin tires smoothly while moving
+      const wheels = this.vehicleMesh.userData.wheels;
+      if (wheels && c.moving) {
+        const spin = dt * (c.sprinting ? 14 : 9);
+        for (const w of wheels) {
+          const sideSign = w.rotation.y > 1.5 ? -1 : 1;
+          w.rotation.x += spin * sideSign;
+        }
+      }
+
       // Flashing red/blue siren beacons (faster & brighter during active police AI dispatch/pursuit)
       const rb = this.vehicleMesh.userData.redBeacon;
       const bb = this.vehicleMesh.userData.blueBeacon;
@@ -866,13 +661,13 @@ class CharacterRigInstance {
           dv.bumperMesh.rotation.y = dmg && dmg.bumperDamaged ? -0.1 : 0;
         }
         if (dv.windshieldMesh) {
-          dv.windshieldMesh.material.opacity = dmg && dmg.windowCracked ? 0.88 : 0.65;
-          dv.windshieldMesh.material.color.set(dmg && dmg.windowCracked ? '#64748b' : '#38bdf8');
+          dv.windshieldMesh.material.opacity = dmg && dmg.windowCracked ? 0.88 : 0.52;
+          dv.windshieldMesh.material.color.set(dmg && dmg.windowCracked ? '#64748b' : '#7dd3fc');
         }
         if (dv.headLights) {
           const broken = Boolean(dmg && dmg.headlightBroken);
           dv.headLights.forEach((hl, i) => {
-            if (!broken) hl.material.emissiveIntensity = 1.5;
+            if (!broken) hl.material.emissiveIntensity = 1.65;
             else hl.material.emissiveIntensity = i === 0 ? 0.0 : (Math.sin(timeSec * 24) > 0.3 ? 1.2 : 0.05);
           });
         }
@@ -902,23 +697,24 @@ class CharacterRigInstance {
     if (desiredVehicle === 'bus') {
       const s = 0.85;
       this.avatarHolder.scale.setScalar(s);
-      this.avatarHolder.position.set(0, 11.0 - standingPelvisY * s, 19.0);
+      this.avatarHolder.position.set(0, 11.2 - standingPelvisY * s, 19.5);
     } else if (desiredVehicle === 'truck') {
       const s = 0.72;
       this.avatarHolder.scale.setScalar(s);
-      this.avatarHolder.position.set(0, 7.6 - standingPelvisY * s, 7.2);
+      this.avatarHolder.position.set(0, 10.6 - standingPelvisY * s, 14.5);
     } else if (desiredVehicle === 'ambulance') {
       const s = 0.78;
       this.avatarHolder.scale.setScalar(s);
-      this.avatarHolder.position.set(0, 8.2 - standingPelvisY * s, 8.0);
+      this.avatarHolder.position.set(0, 8.6 - standingPelvisY * s, 10.5);
     } else if (isCar) {
       const s = 0.72;
       this.avatarHolder.scale.setScalar(s);
-      this.avatarHolder.position.set(0, 7.6 - standingPelvisY * s, -2.8);
+      this.avatarHolder.position.set(0, 7.2 - standingPelvisY * s, -2.5);
     } else if (isBike) {
       this.avatarHolder.scale.setScalar(1.0);
-      const seatTopY = desiredVehicle === 'bicycle' ? 11.8 : 13.8;
-      this.avatarHolder.position.set(0, seatTopY - standingPelvisY, -2.4);
+      const seatTopY = desiredVehicle === 'bicycle' ? 12.2 : 13.0;
+      const seatZ = desiredVehicle === 'bicycle' ? -3.0 : -2.5;
+      this.avatarHolder.position.set(0, seatTopY - standingPelvisY, seatZ);
     } else if (isSitting) {
       this.avatarHolder.scale.setScalar(1.0);
       this.avatarHolder.position.set(0, 14.5 - standingPelvisY, 0);
