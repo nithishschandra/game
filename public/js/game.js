@@ -978,6 +978,19 @@
       }
     }
 
+    if (BI && (!me.vehicle || me.vehicle === 'none')) {
+      const doorBldg = BI.findDoorwayBuilding(BUILDINGS, me.x, me.y, 64);
+      if (doorBldg) {
+        const layout = BI.getBuildingLayout(doorBldg);
+        return {
+          id: `door_enter:${doorBldg.id}`,
+          x: layout.door.x,
+          y: layout.door.y,
+          rawLabel: `Press E to Enter Building (${doorBldg.label})`,
+          label: `Enter ${doorBldg.label}`
+        };
+      }
+    }
     let best = null;
     let bestDist = 80;
     for (const spot of INTERACTABLES) {
@@ -985,23 +998,6 @@
       if (d < bestDist) {
         bestDist = d;
         best = spot;
-      }
-    }
-    if (BI) {
-      const doorBldg = BI.findDoorwayBuilding(BUILDINGS, me.x, me.y, 46);
-      if (doorBldg) {
-        const layout = BI.getBuildingLayout(doorBldg);
-        const dd = Math.hypot(me.x - layout.door.x, me.y - layout.door.y);
-        if (dd < bestDist) {
-          bestDist = dd;
-          best = {
-            id: `door_enter:${doorBldg.id}`,
-            x: layout.door.x,
-            y: layout.door.y,
-            rawLabel: `Press E to Enter Building (${doorBldg.label})`,
-            label: `Enter ${doorBldg.label}`
-          };
-        }
       }
     }
     for (const [, npc] of npcs) {
@@ -1375,18 +1371,48 @@
       }
     }
 
+    // Check if clicked on an exterior building glass door directly in 3D view
+    const BI = window.BuildingInteriors;
+    if (BI && (!me || !me.buildingId) && (!me || (me.vehicle || 'none') === 'none')) {
+      for (const b of BUILDINGS) {
+        const dl = BI.getBuildingLayout(b);
+        if (!dl) continue;
+        if (Math.hypot(dl.door.x - camera.x, dl.door.y - camera.y) > 900) continue;
+        const pDoor = gl3d.project(dl.door.x, 14, dl.door.y + 1.5);
+        if (pDoor.visible && Math.hypot(clickX - pDoor.x, clickY - pDoor.y) < 34) {
+          if (me && Math.hypot(me.x - dl.door.x, me.y - dl.door.y) <= 68) {
+            sendPacket({ type: 'interact', targetId: `door_enter:${b.id}` });
+            return;
+          }
+          walkTarget = { x: dl.door.x, y: dl.door.y - 10 };
+          return;
+        }
+      }
+    }
+
     // Otherwise raycast onto 3D ground plane and walk to clicked coordinate
     const hit = gl3d.raycastGround(e.clientX, e.clientY, rect, 1.5);
     if (hit) {
       const clampedX = Math.max(16, Math.min(WORLD_WIDTH - 16, hit.x));
       const clampedY = Math.max(16, Math.min(WORLD_HEIGHT - 16, hit.z));
-      const BI = window.BuildingInteriors;
-      const doorClickBldg = BI && (!me || (me.vehicle || 'none') === 'none')
-        ? BI.findDoorwayBuilding(BUILDINGS, clampedX, clampedY, 36)
-        : null;
+      let doorClickBldg = null;
+      if (BI && (!me || (me.vehicle || 'none') === 'none')) {
+        for (const b of BUILDINGS) {
+          const dl = BI.getBuildingLayout(b);
+          if (!dl) continue;
+          if (
+            Math.abs(clampedX - dl.door.x) <= dl.door.width * 0.9 &&
+            clampedY >= dl.door.y - 52 &&
+            clampedY <= dl.door.y + 44
+          ) {
+            doorClickBldg = b;
+            break;
+          }
+        }
+      }
       if (doorClickBldg) {
         const dl = BI.getBuildingLayout(doorClickBldg);
-        if (me && Math.hypot(me.x - dl.door.x, me.y - dl.door.y) <= 50) {
+        if (me && Math.hypot(me.x - dl.door.x, me.y - dl.door.y) <= 68) {
           sendPacket({ type: 'interact', targetId: `door_enter:${doorClickBldg.id}` });
           return;
         }

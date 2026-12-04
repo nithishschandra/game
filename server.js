@@ -932,7 +932,7 @@ function createGameServer(options = {}) {
     if (targetId.startsWith('door_enter:')) {
       const bId = targetId.slice('door_enter:'.length);
       const b = WorldData.BUILDINGS.find((bld) => bld.id === bId);
-      if (!b || !BuildingInteriors.isAtExteriorDoor(b, player.x, player.y, 52)) return false;
+      if (!b || !BuildingInteriors.isAtExteriorDoor(b, player.x, player.y, 72)) return false;
       const layout = BuildingInteriors.getBuildingLayout(b);
       if (player.vehicle && player.vehicle !== 'none') {
         player.vehicle = 'none';
