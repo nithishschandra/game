@@ -181,6 +181,10 @@ class CitySceneController {
     this.petalInstanced = null;
     this.walkRing = null;
     this.accidentZones = new Map();
+    this.buildingGroups = new Map();
+    this.activeInteriorGroup = null;
+    this.activeInteriorKey = '';
+    this.interiorStationRings = new Map();
 
     this.buildStaticWorld();
   }
@@ -736,6 +740,34 @@ class CitySceneController {
         awn.rotation.x = 0.22;
       }
 
+      // Inviting Front Glass Double-Door Entrance & Welcome Mat
+      const doorW = Math.min(34, Math.max(22, b.w * 0.26));
+      const doorMat = new THREE.MeshPhysicalMaterial({
+        color: 0xe0f2fe,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 0.32,
+        roughness: 0.1,
+        metalness: 0.2,
+        transparent: true,
+        opacity: 0.72
+      });
+      doorMat.userData = { baseTransparent: true, baseOpacity: 0.72, baseDepthWrite: true };
+      occludeMats.push(doorMat);
+      this.glowMaterials.push({ mat: doorMat, base: 0.32, minDay: 0.15 });
+      const doorFrameMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.7, roughness: 0.3 });
+      doorFrameMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+      occludeMats.push(doorFrameMat);
+      this.addBox(bGroup, cx, base + 13, b.y + b.h + 1.45, doorW + 4, 26, 1.4, doorFrameMat, false, false);
+      this.addBox(bGroup, cx, base + 12, b.y + b.h + 1.8, doorW, 23, 0.8, doorMat, false, false);
+      this.addBox(bGroup, cx, base + 12, b.y + b.h + 2.1, 1.2, 23, 0.8, doorFrameMat, false, false);
+      const matMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(b.accent || '#38bdf8'),
+        emissive: new THREE.Color(b.accent || '#38bdf8'),
+        emissiveIntensity: 0.45,
+        roughness: 0.8
+      });
+      this.addBox(bGroup, cx, base + 0.5, b.y + b.h + 8.5, doorW + 4, 0.7, 11, matMat, false, true);
+
       // Upper floor reflective lit windows
       const floors = Math.max(1, Math.floor((bh - 34) / 42));
       const winCols = Math.max(2, Math.floor((b.w - 32) / 48));
@@ -781,6 +813,7 @@ class CitySceneController {
         new THREE.Vector3(b.x, 0, b.y),
         new THREE.Vector3(b.x + b.w, roofY + 45, b.y + b.h)
       );
+      this.buildingGroups.set(b.id, bGroup);
       root.add(bGroup);
       this.engine.registerOccludable(bGroup, occludeMats);
     }
@@ -1202,7 +1235,203 @@ class CitySceneController {
     }
   }
 
-  update(dt, timeSec, themeName, camX, camZ, occupiedSeats, nearestSpotId, walkTarget, accidents) {
+  syncActiveBuildingInterior(buildingId, floorIdx, nearestSpotId, occupiedSeats) {
+    const dyn = this.engine.dynamicWorldRoot;
+    const key = buildingId ? `${buildingId}|${floorIdx}` : '';
+
+    if (this.activeInteriorKey !== key) {
+      if (this.activeInteriorGroup) {
+        dyn.remove(this.activeInteriorGroup);
+        this.activeInteriorGroup = null;
+      }
+      this.interiorStationRings.clear();
+
+      // Restore visibility on all building outer shells first
+      for (const [, grp] of this.buildingGroups) {
+        grp.visible = true;
+      }
+      this.activeInteriorKey = key;
+
+      if (buildingId && window.BuildingInteriors) {
+        const b = BUILDINGS.find((bld) => bld.id === buildingId);
+        const layout = b ? window.BuildingInteriors.getBuildingLayout(b) : null;
+        if (b && layout) {
+          const shell = this.buildingGroups.get(b.id);
+          if (shell) shell.visible = false;
+
+          const g = new THREE.Group();
+          const fl = Math.max(0, Math.min(layout.topFloor, floorIdx || 0));
+          const flH = layout.floorHeight;
+          const cx = b.x + b.w * 0.5;
+          const cz = b.y + b.h * 0.5;
+
+          const isWarmWood = ['izakaya', 'machiya', 'bookstore', 'shrine', 'hotel', 'stall', 'market', 'vegetable'].includes(b.type);
+          const floorColor = fl >= layout.interiorFloors
+            ? 0x475569
+            : b.type === 'machiya'
+            ? 0x4d7c4f
+            : isWarmWood
+            ? 0x6b4423
+            : 0x334155;
+          const floorMat = new THREE.MeshStandardMaterial({ color: floorColor, roughness: 0.68, metalness: 0.08 });
+          const wallMat = new THREE.MeshStandardMaterial({ color: isWarmWood ? 0x3b261d : 0x1e293b, roughness: 0.72 });
+          const trimMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(b.accent || '#38bdf8'), emissive: new THREE.Color(b.accent || '#38bdf8'), emissiveIntensity: 0.35 });
+          const railMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.86, roughness: 0.22 });
+          const treadMat = new THREE.MeshStandardMaterial({ color: isWarmWood ? 0x92400e : 0x64748b, roughness: 0.6 });
+          const treadGlowMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, emissive: 0xfbbf24, emissiveIntensity: 0.5 });
+
+          // Warm interior point lighting centered on the active floor
+          const curFloorY = layout.baseY + fl * flH;
+          const roomLight = new THREE.PointLight(0xffedd5, 220, Math.max(b.w, b.h) * 1.4, 1.4);
+          roomLight.position.set(cx, curFloorY + 26, cz);
+          g.add(roomLight);
+
+          // Render floors 0..fl so upper floors cleanly open up in cutaway view
+          for (let f = 0; f <= fl; f++) {
+            const fy = layout.baseY + f * flH;
+            this.addBox(g, cx, fy - 0.8, cz, b.w, 1.6, b.h, floorMat, false, true);
+
+            const wallH = f >= layout.interiorFloors ? 11 : flH;
+            if (f >= layout.interiorFloors) {
+              // Glass safety parapet around Rooftop Observation Terrace
+              const glassRailMat = new THREE.MeshPhysicalMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.42, roughness: 0.1, clearcoat: 1.0 });
+              this.addBox(g, cx, fy + 5.5, b.y + 2, b.w, 11, 2, glassRailMat, false, false);
+              this.addBox(g, b.x + 2, fy + 5.5, cz, 2, 11, b.h, glassRailMat, false, false);
+              this.addBox(g, b.x + b.w - 2, fy + 5.5, cz, 2, 11, b.h, glassRailMat, false, false);
+              this.addBox(g, cx, fy + 5.5, b.y + b.h - 2, b.w, 11, 2, glassRailMat, false, false);
+              this.addBox(g, cx, fy + 11.2, b.y + 2, b.w, 1.2, 2.6, railMat, false, false);
+              this.addBox(g, b.x + 2, fy + 11.2, cz, 2.6, 1.2, b.h, railMat, false, false);
+              this.addBox(g, b.x + b.w - 2, fy + 11.2, cz, 2.6, 1.2, b.h, railMat, false, false);
+              this.addBox(g, cx, fy + 11.2, b.y + b.h - 2, b.w, 1.2, 2.6, railMat, false, false);
+            } else {
+              // North, West, East cutaway walls (south front left open low sill for crisp camera visibility)
+              this.addBox(g, cx, fy + wallH * 0.5, b.y + 3, b.w, wallH, 6, wallMat, true, true);
+              this.addBox(g, b.x + 3, fy + wallH * 0.5, cz, 6, wallH, b.h, wallMat, true, true);
+              this.addBox(g, b.x + b.w - 3, fy + wallH * 0.5, cz, 6, wallH, b.h, wallMat, true, true);
+              this.addBox(g, cx, fy + wallH - 1, b.y + 6.4, b.w - 14, 1.6, 1.2, trimMat, false, false);
+
+              // Low front doorway curb/frame on 1F + green EXIT threshold mat
+              if (f === 0) {
+                const doorW = layout.door.width;
+                const leftSeg = Math.max(4, (b.w - doorW) * 0.5);
+                this.addBox(g, b.x + leftSeg * 0.5, fy + 3.5, b.y + b.h - 2, leftSeg, 7, 4, wallMat, false, true);
+                this.addBox(g, b.x + b.w - leftSeg * 0.5, fy + 3.5, b.y + b.h - 2, leftSeg, 7, 4, wallMat, false, true);
+                const exitMat = new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x10b981, emissiveIntensity: 0.75 });
+                this.addBox(g, layout.door.x, fy + 0.35, layout.door.y - 6, doorW - 4, 0.7, 9, exitMat, false, false);
+              }
+            }
+          }
+
+          // Build all physical 3D staircases visible up to fl + 1 so user sees next ascent clearly!
+          for (const st of layout.stairs) {
+            if (st.fromFloor > fl) continue;
+            const y0 = layout.baseY + st.fromFloor * flH;
+            const y1 = layout.baseY + st.toFloor * flH;
+            const dy = y1 - y0;
+            const dz = st.yTop - st.yBottom;
+            const steps = st.steps || 12;
+            const stepH = dy / steps;
+            const stepLen = Math.abs(dz) / steps;
+
+            for (let s = 0; s < steps; s++) {
+              const t = (s + 0.5) / steps;
+              const sy = y0 + s * stepH + stepH * 0.5;
+              const sz = st.yBottom + dz * t;
+              this.addBox(g, st.x, sy, sz, st.width, Math.max(1.8, stepH), stepLen + 1.2, treadMat, true, true);
+              this.addBox(g, st.x, sy + stepH * 0.45, sz + Math.sign(dz) * stepLen * 0.35, st.width - 2, 0.5, 1.0, treadGlowMat, false, false);
+            }
+
+            // Brushed steel handrails on left & right sides of staircase
+            const railLen = Math.hypot(dy, dz);
+            const railDir = new THREE.Vector3(0, dy, dz).normalize();
+            const railQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), railDir);
+            for (const side of [-1, 1]) {
+              const rx = st.x + side * (st.width * 0.5 - 1.0);
+              const rail = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.2, railLen), railMat);
+              rail.position.set(rx, (y0 + y1) * 0.5 + 11, (st.yBottom + st.yTop) * 0.5);
+              rail.quaternion.copy(railQuat);
+              g.add(rail);
+              for (const endP of [0.05, 0.5, 0.95]) {
+                this.addBox(g, rx, y0 + dy * endP + 5.5, st.yBottom + dz * endP, 1.0, 11, 1.0, railMat, false, false);
+              }
+            }
+          }
+
+          // Furnish interactive stations & themed interior props on visible floors (0..fl)
+          const furWood = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.65 });
+          const furCushion = new THREE.MeshStandardMaterial({ color: new THREE.Color(b.accent || '#f472b6'), roughness: 0.55 });
+          const cabScreen = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 0.95 });
+          const chalkboardMat = new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.85 });
+          const bedWhite = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.65 });
+
+          for (const st of layout.stations) {
+            if (st.floor > fl) continue;
+            const sy = layout.baseY + st.floor * flH;
+
+            // Highlight floor marker disc
+            const ringMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.72 });
+            const ring = new THREE.Mesh(new THREE.RingGeometry(8.5, 11.2, 20), ringMat);
+            ring.rotation.x = -Math.PI / 2;
+            ring.position.set(st.x, sy + 0.35, st.y);
+            g.add(ring);
+            this.interiorStationRings.set(st.id, { mat: ringMat, kind: st.kind });
+
+            if (st.kind === 'seat') {
+              if (b.type === 'karaoke' || b.type === 'hotel' || b.type === 'tower' || st.label.includes('Lounge') || st.label.includes('Sofa')) {
+                this.addBox(g, st.x, sy + 4.5, st.y, 26, 7, 16, furCushion, true, true);
+                this.addBox(g, st.x, sy + 10.5, st.y - 6, 26, 9, 4, furCushion, true, false);
+              } else {
+                this.addBox(g, st.x, sy + 5.5, st.y, 16, 4, 14, furWood, true, true);
+                this.addBox(g, st.x, sy + 9.0, st.y - 5.5, 16, 7, 2.5, furWood, true, false);
+              }
+            } else if (st.action === 'play_arcade') {
+              this.addBox(g, st.x, sy + 14, st.y - 6, 18, 28, 14, wallMat, true, true);
+              this.addBox(g, st.x, sy + 18, st.y + 1.2, 14, 11, 1.0, cabScreen, false, false);
+            } else if (st.action === 'hotel_rest') {
+              this.addBox(g, st.x, sy + 5.5, st.y - 4, 28, 8, 34, bedWhite, true, true);
+              this.addBox(g, st.x, sy + 10, st.y - 19, 28, 12, 3, furWood, true, true);
+            } else if (st.action === 'school_study') {
+              this.addBox(g, st.x, sy + 16, st.y - 10, 48, 20, 2, chalkboardMat, false, false);
+              this.addBox(g, st.x, sy + 6, st.y + 2, 24, 10, 12, furWood, true, true);
+            } else if (st.action === 'rooftop_view') {
+              const post = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.8, 16, 10), railMat);
+              post.position.set(st.x, sy + 8, st.y - 4);
+              const scope = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.4, 9, 10), railMat);
+              scope.rotation.x = Math.PI / 2 - 0.15;
+              scope.position.set(st.x, sy + 17, st.y - 4);
+              g.add(post, scope);
+            } else if (st.action === 'sing_karaoke') {
+              this.addBox(g, st.x, sy + 2.5, st.y - 4, 34, 5, 22, furCushion, true, true);
+              const micStand = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.9, 20, 8), railMat);
+              micStand.position.set(st.x, sy + 14, st.y - 2);
+              const screen = this.addBox(g, st.x, sy + 18, st.y - 13, 38, 18, 2, cabScreen, false, false);
+              g.add(micStand, screen);
+            } else {
+              // Counter bar / kiosk
+              this.addBox(g, st.x, sy + 8, st.y - 6, Math.min(54, b.w * 0.42), 14, 14, furWood, true, true);
+              this.addBox(g, st.x, sy + 15.5, st.y - 6, Math.min(56, b.w * 0.44), 1.6, 16, railMat, false, true);
+            }
+          }
+
+          dyn.add(g);
+          this.activeInteriorGroup = g;
+        }
+      }
+    }
+
+    // Update live ring colors for interior interactive stations
+    for (const [id, entry] of this.interiorStationRings) {
+      if (occupiedSeats && occupiedSeats.has(id)) {
+        entry.mat.color.set('#f43f5e');
+      } else if (nearestSpotId === id) {
+        entry.mat.color.set('#fde047');
+      } else {
+        entry.mat.color.set(entry.kind === 'seat' ? '#10b981' : '#38bdf8');
+      }
+    }
+  }
+
+  update(dt, timeSec, themeName, camX, camZ, occupiedSeats, nearestSpotId, walkTarget, accidents, insideState) {
     const theme = getThemeEnv(themeName);
 
     if (this.lastTheme !== themeName) {
@@ -1288,13 +1517,23 @@ class CitySceneController {
     // Walk target ring
     if (walkTarget) {
       this.walkRing.visible = true;
-      const gy = getGroundHeight(walkTarget.x, walkTarget.y);
+      const gy = insideState && insideState.buildingId
+        ? (insideState.elevation ?? 2.6)
+        : getGroundHeight(walkTarget.x, walkTarget.y);
       this.walkRing.position.set(walkTarget.x, gy + 0.45, walkTarget.y);
       const sc = 1 + Math.sin(timeSec * 8) * 0.18;
       this.walkRing.scale.set(sc, sc, 1);
     } else {
       this.walkRing.visible = false;
     }
+
+    // Dynamic building interiors & multi-floor cutaway view
+    this.syncActiveBuildingInterior(
+      insideState && insideState.buildingId ? insideState.buildingId : null,
+      insideState ? (insideState.floor || 0) : 0,
+      nearestSpotId,
+      occupiedSeats
+    );
 
     // Drifting Sakura Petals wrapped around camera window
     const winW = 2400, winH = 1800;
@@ -1340,9 +1579,9 @@ export function ensureCityScene(engine) {
   return ctrl;
 }
 
-export function drawWorld(engine, dt, timeSec, themeName, camX, camZ, occupiedSeats, nearestSpotId, walkTarget, accidents) {
+export function drawWorld(engine, dt, timeSec, themeName, camX, camZ, occupiedSeats, nearestSpotId, walkTarget, accidents, insideState) {
   const ctrl = ensureCityScene(engine);
-  ctrl.update(dt, timeSec, themeName, camX, camZ, occupiedSeats, nearestSpotId, walkTarget, accidents);
+  ctrl.update(dt, timeSec, themeName, camX, camZ, occupiedSeats, nearestSpotId, walkTarget, accidents, insideState);
 }
 
 export function drawInteractablePromptOverlay(ctx, proj, spot, timeSec) {

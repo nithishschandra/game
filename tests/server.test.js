@@ -545,3 +545,96 @@ test('110 autonomous bots include 20 police, 20 workers, 30 shopkeepers, 40 civi
   assert.ok(females.length >= 20, 'Expected female characters');
   assert.equal(kids.length, 12, 'Expected 12 kid characters');
 });
+
+test('Players can enter buildings, climb multi-floor staircases to rooftop, use interior stations, and exit', async () => {
+  const BuildingInteriors = require('../lib/building-interiors');
+  const station = WorldData.BUILDINGS.find((b) => b.id === 'station_bldg');
+  const layout = BuildingInteriors.getBuildingLayout(station);
+  assert.ok(layout && layout.stairs.length === 2 && layout.topFloor === 2);
+
+  const game = createGameServer();
+  await new Promise((resolve) => game.httpServer.listen(0, '127.0.0.1', resolve));
+  const { port } = game.httpServer.address();
+
+  const alice = await connectClient(port);
+  const bob = await connectClient(port);
+  try {
+    const jsRes = await fetch(`http://127.0.0.1:${port}/js/building-interiors.js`);
+    assert.equal(jsRes.status, 200);
+
+    alice.send({ type: 'join', name: 'Explorer', outfit: 'hoodie' });
+    const wAlice = await alice.waitFor((m) => m.type === 'welcome');
+    bob.send({ type: 'join', name: 'Watcher', outfit: 'casual' });
+    await bob.waitFor((m) => m.type === 'welcome');
+
+    const pA = game.players.get(wAlice.selfId);
+
+    // 1. Move to YoruMachi Station front doorway and enter via [E] interact
+    pA.x = layout.door.x;
+    pA.y = layout.door.y + 20;
+    alice.send({ type: 'interact', targetId: 'door_enter:station_bldg' });
+
+    const enteredMsg = await bob.waitFor((m) => m.type === 'player_moved' && m.id === wAlice.selfId && m.buildingId === 'station_bldg');
+    assert.equal(enteredMsg.floor, 0);
+    assert.equal(pA.buildingId, 'station_bldg');
+
+    // 2. Sit on interior bench & test interior activity on 1F
+    const ticketStation = layout.stations.find((s) => s.floor === 0 && s.kind === 'activity');
+    pA.x = ticketStation.x;
+    pA.y = ticketStation.y;
+    alice.send({ type: 'interact', targetId: ticketStation.id });
+    const badgeUpd = await bob.waitFor((m) => m.type === 'player_item' && m.id === wAlice.selfId);
+    assert.equal(badgeUpd.itemBadge, '🎫');
+
+    const bench = layout.stations.find((s) => s.floor === 0 && s.kind === 'seat');
+    pA.x = bench.x;
+    pA.y = bench.y;
+    alice.send({ type: 'interact', targetId: bench.id });
+    const seatTaken = await bob.waitFor((m) => m.type === 'seat_update' && m.seatId === bench.id);
+    assert.equal(seatTaken.playerId, wAlice.selfId);
+
+    // 3. Climb East Staircase step-by-step (0F -> 1F -> 2F Rooftop Terrace)
+    const stair0 = layout.stairs[0];
+    pA.sittingOn = null;
+    pA.x = stair0.x;
+    pA.y = stair0.yBottom;
+    for (const frac of [0.25, 0.5]) {
+      const sy = stair0.yBottom + (stair0.yTop - stair0.yBottom) * frac;
+      alice.send({ type: 'move', x: stair0.x, y: sy, dir: 'up', moving: true });
+    }
+    const midStair = await bob.waitFor((m) => m.type === 'player_moved' && m.id === wAlice.selfId && m.elevation > layout.baseY + 5);
+    assert.ok(midStair.elevation > layout.baseY + 5);
+
+    for (const frac of [0.75, 1.0]) {
+      const sy = stair0.yBottom + (stair0.yTop - stair0.yBottom) * frac;
+      alice.send({ type: 'move', x: stair0.x, y: sy, dir: 'up', moving: true });
+    }
+    const reached1F = await bob.waitFor((m) => m.type === 'player_moved' && m.id === wAlice.selfId && m.floor === 1);
+    assert.equal(reached1F.floor, 1);
+
+    // Climb West Staircase step-by-step (1F -> 2F Rooftop)
+    const stair1 = layout.stairs[1];
+    pA.x = stair1.x;
+    pA.y = stair1.yBottom;
+    for (const frac of [0.25, 0.55, 0.8, 1.0]) {
+      const sy = stair1.yBottom + (stair1.yTop - stair1.yBottom) * frac;
+      alice.send({ type: 'move', x: stair1.x, y: sy, dir: 'down', moving: true });
+    }
+    const reachedRoof = await bob.waitFor((m) => m.type === 'player_moved' && m.id === wAlice.selfId && m.floor === 2);
+    assert.equal(reachedRoof.floor, 2);
+
+    // 4. Descend back down to 0F and exit via door_exit
+    pA.floor = 0;
+    pA.elevation = layout.baseY;
+    pA.x = layout.door.x;
+    pA.y = layout.door.y - 6;
+    alice.send({ type: 'interact', targetId: 'door_exit' });
+    const exited = await bob.waitFor((m) => m.type === 'player_moved' && m.id === wAlice.selfId && m.buildingId === null);
+    assert.equal(exited.buildingId, null);
+    assert.equal(exited.floor, 0);
+  } finally {
+    alice.close();
+    bob.close();
+    await game.close();
+  }
+});

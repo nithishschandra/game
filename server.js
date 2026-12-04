@@ -4,6 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { createWebSocketServer } = require('./lib/ws-server');
 const WorldData = require('./lib/world-data');
+const BuildingInteriors = require('./lib/building-interiors');
 const { TrafficSystem, POLICE_STATES, getVehicleSpec } = require('./lib/traffic-system');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -166,6 +167,9 @@ function createGameServer(options = {}) {
       y: Math.round(p.y * 10) / 10,
       dir: p.dir,
       sittingOn: p.sittingOn,
+      buildingId: p.buildingId || null,
+      floor: p.floor || 0,
+      elevation: p.elevation ?? 2.5,
       typing: Boolean(p.typing),
       itemBadge: p.itemBadge || null,
       status: p.status || '',
@@ -236,6 +240,9 @@ function createGameServer(options = {}) {
       y: pos.y,
       dir: 'down',
       sittingOn: null,
+      buildingId: null,
+      floor: 0,
+      elevation: 2.5,
       typing: false,
       itemBadge: null,
       status: sanitizeText(msg.status, 36),
@@ -373,9 +380,46 @@ function createGameServer(options = {}) {
       targetY = player.y + dy * scale;
     }
 
-    const resolved = WorldData.resolveCollisions(targetX, targetY, Math.max(16, spec.radius * 0.72));
-    player.x = resolved.x;
-    player.y = resolved.y;
+    let hitWall = false;
+    if (player.buildingId && (!player.vehicle || player.vehicle === 'none')) {
+      const bldg = WorldData.BUILDINGS.find((b) => b.id === player.buildingId);
+      if (bldg) {
+        const res = BuildingInteriors.resolveInteriorMove(bldg, targetX, targetY, player.floor || 0, player.elevation ?? 2.6);
+        player.x = res.x;
+        player.y = res.y;
+        if (res.exited) {
+          player.buildingId = null;
+          player.floor = 0;
+          player.elevation = 2.5;
+        } else {
+          player.floor = res.floor;
+          player.elevation = res.elevation;
+        }
+      } else {
+        player.buildingId = null;
+        player.floor = 0;
+        player.elevation = 2.5;
+      }
+    } else {
+      // Allow seamless walk-in through building front doorways when on foot
+      const doorBldg = (!player.vehicle || player.vehicle === 'none')
+        ? BuildingInteriors.findDoorwayBuilding(WorldData.BUILDINGS, targetX, targetY, 22)
+        : null;
+      if (doorBldg && targetY <= doorBldg.y + doorBldg.h + 2 && prevY >= doorBldg.y + doorBldg.h - 6) {
+        const layout = BuildingInteriors.getBuildingLayout(doorBldg);
+        player.buildingId = doorBldg.id;
+        player.floor = 0;
+        player.elevation = layout.baseY;
+        player.x = Math.max(layout.walkBounds.minX, Math.min(layout.walkBounds.maxX, targetX));
+        player.y = Math.min(layout.walkBounds.maxY, doorBldg.y + doorBldg.h - 14);
+      } else {
+        const resolved = WorldData.resolveCollisions(targetX, targetY, Math.max(16, spec.radius * 0.72));
+        player.x = resolved.x;
+        player.y = resolved.y;
+        hitWall = true;
+      }
+    }
+
     player.sprinting = Boolean(msg.sprinting);
     if (dist > 0.5) {
       player.lastMovedAt = now;
@@ -384,49 +428,51 @@ function createGameServer(options = {}) {
       player.dir = msg.dir;
     }
 
-    trafficSystem.evaluateMovePhysicsAndRules(player, prevX, prevY, player.x, player.y, dtSec, msg);
-    trafficSystem.handleWallCollision(player, targetX, targetY, resolved.x, resolved.y);
+    if (!player.buildingId && hitWall) {
+      trafficSystem.evaluateMovePhysicsAndRules(player, prevX, prevY, player.x, player.y, dtSec, msg);
+      trafficSystem.handleWallCollision(player, targetX, targetY, player.x, player.y);
 
-    // Evaluate real-time municipal rules on movement
-    const ruleCheck = WorldData.evaluatePositionRules(
-      player.x,
-      player.y,
-      player.sprinting && Boolean(msg.moving),
-      Date.now(),
-      player.vehicle || 'none'
-    );
-    if (ruleCheck.violation === 'RED_LIGHT') {
-      applyRuleEvent(
-        player,
-        'RED_LIGHT',
-        'violation',
-        -5,
-        'Stop! Crosswalk signal is RED — wait for GREEN!'
+      // Evaluate real-time municipal rules on movement
+      const ruleCheck = WorldData.evaluatePositionRules(
+        player.x,
+        player.y,
+        player.sprinting && Boolean(msg.moving),
+        Date.now(),
+        player.vehicle || 'none'
       );
-    } else if (ruleCheck.violation === 'JAYWALKING') {
-      applyRuleEvent(
-        player,
-        'JAYWALKING',
-        'violation',
-        -5,
-        'Please use the striped scramble crosswalks instead of open lanes!'
-      );
-    } else if (ruleCheck.violation === 'NO_RUNNING') {
-      applyRuleEvent(
-        player,
-        'NO_RUNNING',
-        'violation',
-        -3,
-        'Quiet Zone! Please walk calmly without sprinting here.'
-      );
-    } else if (ruleCheck.crosswalkGreen && player.civicScore < 100) {
-      applyRuleEvent(
-        player,
-        'GREEN_CROSS',
-        'reward',
-        1,
-        'Thank you for crossing safely on GREEN!'
-      );
+      if (ruleCheck.violation === 'RED_LIGHT') {
+        applyRuleEvent(
+          player,
+          'RED_LIGHT',
+          'violation',
+          -5,
+          'Stop! Crosswalk signal is RED — wait for GREEN!'
+        );
+      } else if (ruleCheck.violation === 'JAYWALKING') {
+        applyRuleEvent(
+          player,
+          'JAYWALKING',
+          'violation',
+          -5,
+          'Please use the striped scramble crosswalks instead of open lanes!'
+        );
+      } else if (ruleCheck.violation === 'NO_RUNNING') {
+        applyRuleEvent(
+          player,
+          'NO_RUNNING',
+          'violation',
+          -3,
+          'Quiet Zone! Please walk calmly without sprinting here.'
+        );
+      } else if (ruleCheck.crosswalkGreen && player.civicScore < 100) {
+        applyRuleEvent(
+          player,
+          'GREEN_CROSS',
+          'reward',
+          1,
+          'Thank you for crossing safely on GREEN!'
+        );
+      }
     }
 
     broadcast(
@@ -437,7 +483,10 @@ function createGameServer(options = {}) {
         y: Math.round(player.y * 10) / 10,
         dir: player.dir,
         moving: Boolean(msg.moving),
-        sittingOn: player.sittingOn
+        sittingOn: player.sittingOn,
+        buildingId: player.buildingId || null,
+        floor: player.floor || 0,
+        elevation: player.elevation ?? 2.5
       },
       player.id
     );
@@ -458,6 +507,9 @@ function createGameServer(options = {}) {
       broadcast({ type: 'seat_update', seatId: player.sittingOn, playerId: null });
       player.sittingOn = null;
     }
+    player.buildingId = null;
+    player.floor = 0;
+    player.elevation = 2.5;
 
     const resolved = WorldData.resolveCollisions(dest.x, dest.y);
     player.x = resolved.x;
@@ -470,7 +522,10 @@ function createGameServer(options = {}) {
       y: Math.round(player.y * 10) / 10,
       dir: player.dir,
       moving: false,
-      sittingOn: null
+      sittingOn: null,
+      buildingId: null,
+      floor: 0,
+      elevation: 2.5
     });
   }
 
@@ -643,6 +698,8 @@ function createGameServer(options = {}) {
   }
 
   function handleInteract(player, msg) {
+    if (handleBuildingInteract(player, msg.targetId)) return;
+
     // Check interactive City Service Users & NPCs first
     const npc = npcs.find((n) => n.id === msg.targetId);
     if (npc) {
@@ -853,6 +910,168 @@ function createGameServer(options = {}) {
     }
   }
 
+  function handleBuildingInteract(player, targetId) {
+    if (typeof targetId !== 'string') return false;
+    const now = Date.now();
+
+    if (targetId.startsWith('door_enter:')) {
+      const bId = targetId.slice('door_enter:'.length);
+      const b = WorldData.BUILDINGS.find((bld) => bld.id === bId);
+      if (!b || !BuildingInteriors.isAtExteriorDoor(b, player.x, player.y, 52)) return false;
+      const layout = BuildingInteriors.getBuildingLayout(b);
+      if (player.vehicle && player.vehicle !== 'none') {
+        player.vehicle = 'none';
+        trafficSystem.onVehicleChanged(player, 'none');
+        broadcast({ type: 'player_vehicle', id: player.id, vehicle: 'none' });
+      }
+      if (player.sittingOn && occupiedSeats.get(player.sittingOn) === player.id) {
+        occupiedSeats.delete(player.sittingOn);
+        broadcast({ type: 'seat_update', seatId: player.sittingOn, playerId: null });
+        player.sittingOn = null;
+      }
+      player.buildingId = b.id;
+      player.floor = 0;
+      player.elevation = layout.baseY;
+      player.x = layout.door.x;
+      player.y = Math.max(layout.walkBounds.minY, layout.door.y - 24);
+      player.dir = 'up';
+      broadcast({
+        type: 'player_moved',
+        id: player.id,
+        x: player.x,
+        y: player.y,
+        dir: player.dir,
+        moving: false,
+        sittingOn: null,
+        buildingId: player.buildingId,
+        floor: 0,
+        elevation: player.elevation
+      });
+      sendTo(player.ws, {
+        type: 'system',
+        id: 'sys_' + now,
+        text: `🚪 Entered ${b.label} (${b.jp}) — explore ${layout.interiorFloors}F${layout.hasRoof ? ' + Rooftop' : ''} via the side staircase!`,
+        timestamp: now
+      });
+      return true;
+    }
+
+    if (targetId === 'door_exit' && player.buildingId) {
+      const b = WorldData.BUILDINGS.find((bld) => bld.id === player.buildingId);
+      const layout = b ? BuildingInteriors.getBuildingLayout(b) : null;
+      if (player.sittingOn && occupiedSeats.get(player.sittingOn) === player.id) {
+        occupiedSeats.delete(player.sittingOn);
+        broadcast({ type: 'seat_update', seatId: player.sittingOn, playerId: null });
+        player.sittingOn = null;
+      }
+      player.buildingId = null;
+      player.floor = 0;
+      player.elevation = 2.5;
+      if (layout) {
+        player.x = layout.door.x;
+        player.y = layout.door.y + 24;
+      }
+      player.dir = 'down';
+      broadcast({
+        type: 'player_moved',
+        id: player.id,
+        x: player.x,
+        y: player.y,
+        dir: player.dir,
+        moving: false,
+        sittingOn: null,
+        buildingId: null,
+        floor: 0,
+        elevation: 2.5
+      });
+      return true;
+    }
+
+    const found = BuildingInteriors.findInteriorSpot(WorldData.BUILDINGS, targetId);
+    if (!found) return false;
+    const { building: b, layout, station: st } = found;
+    if (player.buildingId !== b.id || (player.floor || 0) !== st.floor) return false;
+    if (distance(player, st) > 95) return false;
+
+    if (st.kind === 'seat') {
+      if (player.sittingOn === st.id) {
+        occupiedSeats.delete(st.id);
+        player.sittingOn = null;
+        broadcast({ type: 'seat_update', seatId: st.id, playerId: null });
+        broadcast({
+          type: 'player_moved',
+          id: player.id,
+          x: player.x,
+          y: player.y,
+          dir: player.dir,
+          moving: false,
+          sittingOn: null,
+          buildingId: player.buildingId,
+          floor: player.floor || 0,
+          elevation: player.elevation ?? layout.baseY
+        });
+        return true;
+      }
+      const occ = occupiedSeats.get(st.id);
+      if (occ && occ !== player.id) {
+        sendTo(player.ws, { type: 'system', id: 'sys_' + now, text: 'That interior seat is occupied.', timestamp: now });
+        return true;
+      }
+      if (player.sittingOn && occupiedSeats.get(player.sittingOn) === player.id) {
+        occupiedSeats.delete(player.sittingOn);
+        broadcast({ type: 'seat_update', seatId: player.sittingOn, playerId: null });
+      }
+      occupiedSeats.set(st.id, player.id);
+      player.sittingOn = st.id;
+      player.x = st.x;
+      player.y = st.y;
+      player.dir = st.dir || 'down';
+      player.elevation = BuildingInteriors.getFloorElevation(layout, st.floor);
+      broadcast({ type: 'seat_update', seatId: st.id, playerId: player.id });
+      broadcast({
+        type: 'player_moved',
+        id: player.id,
+        x: player.x,
+        y: player.y,
+        dir: player.dir,
+        moving: false,
+        sittingOn: player.sittingOn,
+        buildingId: player.buildingId,
+        floor: player.floor || 0,
+        elevation: player.elevation
+      });
+      return true;
+    }
+
+    // Interior Activity Rewards
+    const actionMap = {
+      station_ticket: { badge: '🎫', civic: 1, emote: 'sparkle', msg: `${player.name} picked up a Shinkansen Commuter Pass & Ekiben inside ${b.label}!` },
+      eat_ramen:      { badge: '🍜', civic: 0, emote: 'ramen',   msg: `${player.name} slurped a steaming bowl of Tonkotsu Ramen inside ${b.label}!` },
+      sing_karaoke:   { badge: '🎤', civic: 0, emote: 'music',   msg: `🎶 ${player.name} sang a hit J-Pop track inside ${b.label}!` },
+      brew_matcha:    { badge: '🍵', civic: 1, emote: 'tea',     msg: `${player.name} enjoyed whisked Uji Matcha tea inside ${b.label}.` },
+      buy_konbini:    { badge: '🍙', civic: 0, emote: 'sparkle', msg: `${player.name} grabbed fresh Salmon Onigiri & Boss Coffee at ${b.label}!` },
+      play_arcade:    { badge: '🕹️', civic: 0, emote: 'laugh',   msg: `${player.name} set a high score on the neon rhythm machine inside ${b.label}!` },
+      read_manga:     { badge: '📚', civic: 1, emote: 'tea',     msg: `${player.name} read classic manga volumes inside ${b.label}.` },
+      shrine_prayer:  { badge: '⛩️', civic: 3, emote: 'sakura',  msg: `⛩️ ${player.name} offered a respectful prayer inside ${b.label} (+3 Civic pts).` },
+      hotel_checkin:  { badge: '🛎️', civic: 1, emote: 'sparkle', msg: `${player.name} checked into ${b.label} concierge desk.` },
+      hotel_rest:     { badge: '🛏️', civic: 3, emote: 'heart',   msg: `${player.name} rested in a luxury suite inside ${b.label} (+3 Civic pts)!` },
+      school_study:   { badge: '📝', civic: 2, emote: 'sparkle', msg: `${player.name} studied Japanese notes at ${b.label} (+2 Civic pts)!` },
+      tower_espresso: { badge: '☕', civic: 0, emote: 'tea',     msg: `${player.name} ordered a Kyoto Espresso inside ${b.label}.` },
+      buy_market:     { badge: '🧺', civic: 1, emote: 'heart',   msg: `${player.name} shopped fresh goods inside ${b.label}!` },
+      upper_view:     { badge: '🍵', civic: 1, emote: 'tea',     msg: `${player.name} relaxed at the ${BuildingInteriors.getFloorLabel(layout, st.floor)} lounge in ${b.label}.` },
+      rooftop_view:   { badge: '🌃', civic: 2, emote: 'sparkle', msg: `🌃 ${player.name} admired the Tokyo skyline from the ${b.label} Rooftop Terrace (+2 Civic pts)!` }
+    };
+    const cfg = actionMap[st.action] || { badge: st.icon || '✨', civic: 0, emote: 'sparkle', msg: `${player.name} interacted inside ${b.label}.` };
+    player.itemBadge = cfg.badge;
+    broadcast({ type: 'player_item', id: player.id, itemBadge: cfg.badge });
+    broadcast({ type: 'player_emote', id: player.id, emote: cfg.emote, timestamp: now });
+    broadcast({ type: 'system', id: 'sys_' + now + '_' + player.id, text: cfg.msg, timestamp: now });
+    if (cfg.civic > 0 && player.civicScore < 100) {
+      applyRuleEvent(player, `BUILDING_${st.action.toUpperCase()}`, 'reward', cfg.civic, cfg.msg);
+    }
+    return true;
+  }
+
   function handleUpdateStatus(player, msg) {
     player.status = sanitizeText(msg.status, 36);
     broadcast({ type: 'player_status', id: player.id, status: player.status });
@@ -865,6 +1084,29 @@ function createGameServer(options = {}) {
       occupiedSeats.delete(player.sittingOn);
       broadcast({ type: 'seat_update', seatId: player.sittingOn, playerId: null });
       player.sittingOn = null;
+    }
+    if (nextVehicle !== 'none' && player.buildingId) {
+      const b = WorldData.BUILDINGS.find((bld) => bld.id === player.buildingId);
+      const layout = b ? BuildingInteriors.getBuildingLayout(b) : null;
+      player.buildingId = null;
+      player.floor = 0;
+      player.elevation = 2.5;
+      if (layout) {
+        player.x = layout.door.x;
+        player.y = layout.door.y + 30;
+      }
+      broadcast({
+        type: 'player_moved',
+        id: player.id,
+        x: player.x,
+        y: player.y,
+        dir: 'down',
+        moving: false,
+        sittingOn: null,
+        buildingId: null,
+        floor: 0,
+        elevation: 2.5
+      });
     }
     player.vehicle = nextVehicle;
     trafficSystem.onVehicleChanged(player, nextVehicle);
@@ -909,9 +1151,10 @@ function createGameServer(options = {}) {
       return;
     }
 
-    // Serve shared world data cleanly at /js/world-data.js
-    if (urlPath === '/js/world-data.js') {
-      const worldPath = path.join(LIB_DIR, 'world-data.js');
+    // Serve shared world data & building interior layouts cleanly
+    if (urlPath === '/js/world-data.js' || urlPath === '/js/building-interiors.js') {
+      const targetFile = urlPath === '/js/world-data.js' ? 'world-data.js' : 'building-interiors.js';
+      const worldPath = path.join(LIB_DIR, targetFile);
       fs.readFile(worldPath, (err, content) => {
         if (err) {
           res.writeHead(404);
