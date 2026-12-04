@@ -96,6 +96,7 @@ function sanitizeColor(value, fallback) {
 function createGameServer(options = {}) {
   const players = new Map(); // id -> { id, ws, name, outfit, hairStyle, hairColor, accentColor, accessory, x, y, dir, sittingOn, typing, itemBadge, status }
   const occupiedSeats = new Map(); // interactableId -> playerId
+  const doorStatesObj = Object.create(null); // doorId -> boolean (true = open)
   const chatHistory = []; // last 40 global/system events for newly joined players
   const startTime = Date.now();
 
@@ -169,6 +170,7 @@ function createGameServer(options = {}) {
       sittingOn: p.sittingOn,
       buildingId: p.buildingId || null,
       floor: p.floor || 0,
+      roomId: p.roomId || null,
       elevation: p.elevation ?? 2.5,
       typing: Boolean(p.typing),
       itemBadge: p.itemBadge || null,
@@ -242,6 +244,8 @@ function createGameServer(options = {}) {
       sittingOn: null,
       buildingId: null,
       floor: 0,
+      roomId: null,
+      buildingPasses: {},
       elevation: 2.5,
       typing: false,
       itemBadge: null,
@@ -272,6 +276,7 @@ function createGameServer(options = {}) {
       players: Array.from(players.values()).map(publicPlayer),
       npcs: npcs.map(publicNpc),
       occupiedSeats: Object.fromEntries(occupiedSeats),
+      doorStates: { ...doorStatesObj },
       history: chatHistory.slice(-20)
     });
 
@@ -384,20 +389,24 @@ function createGameServer(options = {}) {
     if (player.buildingId && (!player.vehicle || player.vehicle === 'none')) {
       const bldg = WorldData.BUILDINGS.find((b) => b.id === player.buildingId);
       if (bldg) {
-        const res = BuildingInteriors.resolveInteriorMove(bldg, targetX, targetY, player.floor || 0, player.elevation ?? 2.6);
+        const res = BuildingInteriors.resolveInteriorMove(bldg, targetX, targetY, player.floor || 0, player.elevation ?? 2.6, doorStatesObj, 10, { x: prevX, y: prevY });
         player.x = res.x;
         player.y = res.y;
         if (res.exited) {
           player.buildingId = null;
           player.floor = 0;
+          player.roomId = null;
           player.elevation = 2.5;
         } else {
           player.floor = res.floor;
           player.elevation = res.elevation;
+          const rm = BuildingInteriors.getRoomAt(BuildingInteriors.getBuildingLayout(bldg), player.floor, player.x, player.y);
+          player.roomId = rm ? rm.id : null;
         }
       } else {
         player.buildingId = null;
         player.floor = 0;
+        player.roomId = null;
         player.elevation = 2.5;
       }
     } else {
@@ -412,10 +421,13 @@ function createGameServer(options = {}) {
         player.elevation = layout.baseY;
         player.x = Math.max(layout.walkBounds.minX, Math.min(layout.walkBounds.maxX, targetX));
         player.y = Math.min(layout.walkBounds.maxY, doorBldg.y + doorBldg.h - 14);
+        const rm = BuildingInteriors.getRoomAt(layout, 0, player.x, player.y);
+        player.roomId = rm ? rm.id : null;
       } else {
         const resolved = WorldData.resolveCollisions(targetX, targetY, Math.max(16, spec.radius * 0.72));
         player.x = resolved.x;
         player.y = resolved.y;
+        player.roomId = null;
         hitWall = true;
       }
     }
@@ -486,6 +498,7 @@ function createGameServer(options = {}) {
         sittingOn: player.sittingOn,
         buildingId: player.buildingId || null,
         floor: player.floor || 0,
+        roomId: player.roomId || null,
         elevation: player.elevation ?? 2.5
       },
       player.id
@@ -509,6 +522,7 @@ function createGameServer(options = {}) {
     }
     player.buildingId = null;
     player.floor = 0;
+    player.roomId = null;
     player.elevation = 2.5;
 
     const resolved = WorldData.resolveCollisions(dest.x, dest.y);
@@ -525,6 +539,7 @@ function createGameServer(options = {}) {
       sittingOn: null,
       buildingId: null,
       floor: 0,
+      roomId: null,
       elevation: 2.5
     });
   }
@@ -935,6 +950,9 @@ function createGameServer(options = {}) {
       player.x = layout.door.x;
       player.y = Math.max(layout.walkBounds.minY, layout.door.y - 24);
       player.dir = 'up';
+      const rm = BuildingInteriors.getRoomAt(layout, 0, player.x, player.y);
+      player.roomId = rm ? rm.id : null;
+      broadcast({ type: 'door_state', doorId: `ext:${b.id}`, open: true, buildingId: b.id, floor: 0, byPlayerId: player.id });
       broadcast({
         type: 'player_moved',
         id: player.id,
@@ -945,6 +963,7 @@ function createGameServer(options = {}) {
         sittingOn: null,
         buildingId: player.buildingId,
         floor: 0,
+        roomId: player.roomId,
         elevation: player.elevation
       });
       sendTo(player.ws, {
@@ -964,14 +983,17 @@ function createGameServer(options = {}) {
         broadcast({ type: 'seat_update', seatId: player.sittingOn, playerId: null });
         player.sittingOn = null;
       }
+      const prevBId = player.buildingId;
       player.buildingId = null;
       player.floor = 0;
+      player.roomId = null;
       player.elevation = 2.5;
       if (layout) {
         player.x = layout.door.x;
         player.y = layout.door.y + 24;
       }
       player.dir = 'down';
+      broadcast({ type: 'door_state', doorId: `ext:${prevBId}`, open: true, buildingId: prevBId, floor: 0, byPlayerId: player.id });
       broadcast({
         type: 'player_moved',
         id: player.id,
@@ -982,7 +1004,46 @@ function createGameServer(options = {}) {
         sittingOn: null,
         buildingId: null,
         floor: 0,
+        roomId: null,
         elevation: 2.5
+      });
+      return true;
+    }
+
+    if (targetId.startsWith('room_door:') && player.buildingId) {
+      const doorId = targetId.slice('room_door:'.length);
+      const b = WorldData.BUILDINGS.find((bld) => bld.id === player.buildingId);
+      const layout = b ? BuildingInteriors.getBuildingLayout(b) : null;
+      const door = layout ? layout.doors.find((d) => d.id === doorId) : null;
+      if (!door || (player.floor || 0) !== door.floor) return false;
+      if (distance(player, door) > 68) return false;
+
+      if (!BuildingInteriors.canUnlockDoor(door, player, b.id)) {
+        sendTo(player.ws, {
+          type: 'system',
+          id: 'sys_' + now,
+          text: `🔒 Access Denied: This room (${door.label}) is restricted. Collect a Staff Pass at Reception or wear a ${door.requiredRole} uniform!`,
+          timestamp: now
+        });
+        sendTo(player.ws, {
+          type: 'door_denied',
+          doorId: door.id,
+          buildingId: b.id,
+          message: 'Access Denied: This room is restricted.'
+        });
+        return true;
+      }
+
+      const nextOpen = !doorStatesObj[door.id];
+      doorStatesObj[door.id] = nextOpen;
+      broadcast({
+        type: 'door_state',
+        doorId: door.id,
+        open: nextOpen,
+        buildingId: b.id,
+        floor: door.floor,
+        label: door.label,
+        byPlayerId: player.id
       });
       return true;
     }
@@ -1044,22 +1105,45 @@ function createGameServer(options = {}) {
     }
 
     // Interior Activity Rewards
+    if (st.action === 'collect_keycard') {
+      player.buildingPasses = player.buildingPasses || {};
+      player.buildingPasses[b.id] = true;
+      player.itemBadge = '🪪';
+      broadcast({ type: 'player_item', id: player.id, itemBadge: '🪪' });
+      sendTo(player.ws, {
+        type: 'building_pass',
+        buildingId: b.id,
+        message: `🪪 Collected Staff & Security Access Pass for ${b.label}! Restricted rooms are now unlocked.`
+      });
+      sendTo(player.ws, {
+        type: 'system',
+        id: 'sys_' + now + '_' + player.id,
+        text: `🪪 Collected Staff & Security Access Pass for ${b.label}! You can now unlock restricted rooms inside.`,
+        timestamp: now
+      });
+      return true;
+    }
+
     const actionMap = {
-      station_ticket: { badge: '🎫', civic: 1, emote: 'sparkle', msg: `${player.name} picked up a Shinkansen Commuter Pass & Ekiben inside ${b.label}!` },
-      eat_ramen:      { badge: '🍜', civic: 0, emote: 'ramen',   msg: `${player.name} slurped a steaming bowl of Tonkotsu Ramen inside ${b.label}!` },
-      sing_karaoke:   { badge: '🎤', civic: 0, emote: 'music',   msg: `🎶 ${player.name} sang a hit J-Pop track inside ${b.label}!` },
-      brew_matcha:    { badge: '🍵', civic: 1, emote: 'tea',     msg: `${player.name} enjoyed whisked Uji Matcha tea inside ${b.label}.` },
-      buy_konbini:    { badge: '🍙', civic: 0, emote: 'sparkle', msg: `${player.name} grabbed fresh Salmon Onigiri & Boss Coffee at ${b.label}!` },
-      play_arcade:    { badge: '🕹️', civic: 0, emote: 'laugh',   msg: `${player.name} set a high score on the neon rhythm machine inside ${b.label}!` },
-      read_manga:     { badge: '📚', civic: 1, emote: 'tea',     msg: `${player.name} read classic manga volumes inside ${b.label}.` },
-      shrine_prayer:  { badge: '⛩️', civic: 3, emote: 'sakura',  msg: `⛩️ ${player.name} offered a respectful prayer inside ${b.label} (+3 Civic pts).` },
-      hotel_checkin:  { badge: '🛎️', civic: 1, emote: 'sparkle', msg: `${player.name} checked into ${b.label} concierge desk.` },
-      hotel_rest:     { badge: '🛏️', civic: 3, emote: 'heart',   msg: `${player.name} rested in a luxury suite inside ${b.label} (+3 Civic pts)!` },
-      school_study:   { badge: '📝', civic: 2, emote: 'sparkle', msg: `${player.name} studied Japanese notes at ${b.label} (+2 Civic pts)!` },
-      tower_espresso: { badge: '☕', civic: 0, emote: 'tea',     msg: `${player.name} ordered a Kyoto Espresso inside ${b.label}.` },
-      buy_market:     { badge: '🧺', civic: 1, emote: 'heart',   msg: `${player.name} shopped fresh goods inside ${b.label}!` },
-      upper_view:     { badge: '🍵', civic: 1, emote: 'tea',     msg: `${player.name} relaxed at the ${BuildingInteriors.getFloorLabel(layout, st.floor)} lounge in ${b.label}.` },
-      rooftop_view:   { badge: '🌃', civic: 2, emote: 'sparkle', msg: `🌃 ${player.name} admired the Tokyo skyline from the ${b.label} Rooftop Terrace (+2 Civic pts)!` }
+      station_ticket:  { badge: '🎫', civic: 1, emote: 'sparkle', msg: `${player.name} picked up a Shinkansen Commuter Pass & Ekiben inside ${b.label}!` },
+      eat_ramen:       { badge: '🍜', civic: 0, emote: 'ramen',   msg: `${player.name} slurped a steaming bowl of Tonkotsu Ramen inside ${b.label}!` },
+      sing_karaoke:    { badge: '🎤', civic: 0, emote: 'music',   msg: `🎶 ${player.name} sang a hit J-Pop track inside ${b.label}!` },
+      brew_matcha:     { badge: '🍵', civic: 1, emote: 'tea',     msg: `${player.name} enjoyed whisked Uji Matcha tea inside ${b.label}.` },
+      buy_konbini:     { badge: '🍙', civic: 0, emote: 'sparkle', msg: `${player.name} grabbed fresh Salmon Onigiri & Boss Coffee at ${b.label}!` },
+      play_arcade:     { badge: '🕹️', civic: 0, emote: 'laugh',   msg: `${player.name} set a high score on the neon rhythm machine inside ${b.label}!` },
+      read_manga:      { badge: '📚', civic: 1, emote: 'tea',     msg: `${player.name} read classic manga volumes inside ${b.label}.` },
+      shrine_prayer:   { badge: '⛩️', civic: 3, emote: 'sakura',  msg: `⛩️ ${player.name} offered a respectful prayer inside ${b.label} (+3 Civic pts).` },
+      hotel_checkin:   { badge: '🛎️', civic: 1, emote: 'sparkle', msg: `${player.name} checked into ${b.label} concierge desk.` },
+      hotel_rest:      { badge: '🛏️', civic: 3, emote: 'heart',   msg: `${player.name} rested in a luxury suite inside ${b.label} (+3 Civic pts)!` },
+      school_study:    { badge: '📝', civic: 2, emote: 'sparkle', msg: `${player.name} studied Japanese notes at ${b.label} (+2 Civic pts)!` },
+      tower_espresso:  { badge: '☕', civic: 0, emote: 'tea',     msg: `${player.name} ordered a Kyoto Espresso inside ${b.label}.` },
+      buy_market:      { badge: '🧺', civic: 1, emote: 'heart',   msg: `${player.name} shopped fresh goods inside ${b.label}!` },
+      doctor_heal:     { badge: '🩺', civic: 3, emote: 'heart',   msg: `🩺 ${player.name} completed a medical checkup inside ${b.label} (+3 Civic pts)!` },
+      police_terminal: { badge: '🚓', civic: 2, emote: 'sparkle', msg: `🚓 ${player.name} reviewed city traffic dispatch logs inside ${b.label} (+2 Civic pts).` },
+      wash_freshen:    { badge: '🛁', civic: 1, emote: 'sparkle', msg: `${player.name} freshened up inside the ${b.label} restroom.` },
+      inspect_storage: { badge: '📦', civic: 1, emote: 'sparkle', msg: `${player.name} inspected inventory crates in the ${b.label} Storage Room.` },
+      upper_view:      { badge: '🍵', civic: 1, emote: 'tea',     msg: `${player.name} relaxed at the ${BuildingInteriors.getFloorLabel(layout, st.floor)} lounge in ${b.label}.` },
+      rooftop_view:    { badge: '🌃', civic: 2, emote: 'sparkle', msg: `🌃 ${player.name} admired the Tokyo skyline from the ${b.label} Rooftop Terrace (+2 Civic pts)!` }
     };
     const cfg = actionMap[st.action] || { badge: st.icon || '✨', civic: 0, emote: 'sparkle', msg: `${player.name} interacted inside ${b.label}.` };
     player.itemBadge = cfg.badge;
@@ -1446,6 +1530,7 @@ function createGameServer(options = {}) {
     players,
     npcs,
     occupiedSeats,
+    doorStatesObj,
     trafficSystem,
     PROXIMITY_RADIUS,
     close: () => {

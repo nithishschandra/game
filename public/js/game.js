@@ -18,6 +18,7 @@
     getThemeEnv,
     getGroundHeight,
     drawWorld,
+    triggerExteriorDoorSwing,
     drawInteractablePromptOverlay
   } = window.WorldRenderer;
 
@@ -115,6 +116,7 @@
   const speechBubbles = new Map(); // entityId -> Array<{ text, createdAt, isWhisper }>
   const activeEmotes = new Map(); // entityId -> { emote, startedAt }
   const accidents = new Map(); // accidentId -> accident payload
+  const doorStates = Object.create(null); // doorId -> boolean
   const chatLog = []; // stored chat entries
 
   let activeChannel = 'nearby';
@@ -312,6 +314,10 @@
           trafficConfig = msg.trafficConfig;
         }
         accidents.clear();
+        for (const k of Object.keys(doorStates)) delete doorStates[k];
+        for (const [dId, isOpen] of Object.entries(msg.doorStates || {})) {
+          doorStates[dId] = Boolean(isOpen);
+        }
         for (const [seatId, pid] of Object.entries(msg.occupiedSeats || {})) {
           occupiedSeats.set(seatId, pid);
         }
@@ -381,6 +387,7 @@
           p.sittingOn = msg.sittingOn || null;
           p.buildingId = msg.buildingId || null;
           p.floor = msg.floor || 0;
+          p.roomId = msg.roomId || null;
           p.elevation = typeof msg.elevation === 'number' ? msg.elevation : 2.5;
           walkTarget = null;
           break;
@@ -392,12 +399,40 @@
         p.sittingOn = msg.sittingOn || null;
         p.buildingId = msg.buildingId || null;
         p.floor = msg.floor || 0;
+        p.roomId = msg.roomId || null;
         p.targetElevation = typeof msg.elevation === 'number' ? msg.elevation : 2.5;
         if (p.sittingOn) {
           p.x = msg.x;
           p.y = msg.y;
           p.elevation = p.targetElevation;
         }
+        break;
+      }
+
+      case 'door_state': {
+        if (msg.doorId && msg.doorId.startsWith('ext:')) {
+          triggerExteriorDoorSwing(gl3d, msg.buildingId);
+        } else if (msg.doorId) {
+          doorStates[msg.doorId] = Boolean(msg.open);
+        }
+        window.GameAudio.playChatPop(true);
+        break;
+      }
+
+      case 'door_denied': {
+        showRuleToast(`🔒 ${msg.message || 'Access Denied: This room is restricted.'}`, 'violation');
+        window.GameAudio.playVending();
+        break;
+      }
+
+      case 'building_pass': {
+        const me = players.get(selfId);
+        if (me && msg.buildingId) {
+          me.buildingPasses = me.buildingPasses || {};
+          me.buildingPasses[msg.buildingId] = true;
+        }
+        if (msg.message) showRuleToast(msg.message, 'reward');
+        window.GameAudio.playChatPop(true);
         break;
       }
 
@@ -894,18 +929,36 @@
       const layout = b ? BI.getBuildingLayout(b) : null;
       if (layout) {
         let best = null;
-        let bestDist = 82;
+        let bestDist = 72;
         const curFl = me.floor || 0;
         if (curFl === 0) {
           const doorDist = Math.hypot(me.x - layout.door.x, me.y - (layout.door.y - 6));
-          if (doorDist < 52) {
+          if (doorDist < 48) {
             bestDist = doorDist;
             best = {
               id: 'door_exit',
               x: layout.door.x,
               y: layout.door.y - 6,
               elevation: layout.baseY,
-              label: `Exit ${b.label} to Street`
+              rawLabel: `Press E to Exit (${b.label})`,
+              label: `Exit ${b.label}`
+            };
+          }
+        }
+        const nearDoor = BI.findNearestDoor(layout, curFl, me.x, me.y, 44);
+        if (nearDoor) {
+          const dd = Math.hypot(me.x - nearDoor.x, me.y - nearDoor.y);
+          if (dd < bestDist) {
+            bestDist = dd;
+            const isOpen = Boolean(doorStates[nearDoor.id]);
+            const actionText = isOpen ? 'Press E to Close Door' : (nearDoor.locked ? 'Press E to Open Door (Restricted)' : 'Press E to Open Door');
+            best = {
+              id: `room_door:${nearDoor.id}`,
+              x: nearDoor.x,
+              y: nearDoor.y,
+              elevation: BI.getFloorElevation(layout, nearDoor.floor),
+              rawLabel: actionText,
+              label: actionText
             };
           }
         }
@@ -935,7 +988,7 @@
       }
     }
     if (BI) {
-      const doorBldg = BI.findDoorwayBuilding(BUILDINGS, me.x, me.y, 44);
+      const doorBldg = BI.findDoorwayBuilding(BUILDINGS, me.x, me.y, 46);
       if (doorBldg) {
         const layout = BI.getBuildingLayout(doorBldg);
         const dd = Math.hypot(me.x - layout.door.x, me.y - layout.door.y);
@@ -945,7 +998,8 @@
             id: `door_enter:${doorBldg.id}`,
             x: layout.door.x,
             y: layout.door.y,
-            label: `🚪 Enter ${doorBldg.label} (${layout.interiorFloors}F${layout.hasRoof ? '+Roof' : ''})`
+            rawLabel: `Press E to Enter Building (${doorBldg.label})`,
+            label: `Enter ${doorBldg.label}`
           };
         }
       }
@@ -1404,16 +1458,20 @@
       if (me.buildingId && BI && vehType === 'none') {
         const bldg = BUILDINGS.find((b) => b.id === me.buildingId);
         if (bldg) {
-          const res = BI.resolveInteriorMove(bldg, candX, candY, me.floor || 0, me.elevation ?? 2.6);
+          const res = BI.resolveInteriorMove(bldg, candX, candY, me.floor || 0, me.elevation ?? 2.6, doorStates, 10, { x: me.x, y: me.y });
           me.x = res.x;
           me.y = res.y;
           if (res.exited) {
+            triggerExteriorDoorSwing(gl3d, bldg.id);
             me.buildingId = null;
             me.floor = 0;
+            me.roomId = null;
             me.elevation = 2.5;
           } else {
             me.floor = res.floor;
             me.elevation = res.elevation;
+            const rm = BI.getRoomAt(BI.getBuildingLayout(bldg), me.floor, me.x, me.y);
+            me.roomId = rm ? rm.id : null;
           }
         }
       } else {
@@ -1422,15 +1480,19 @@
           : null;
         if (doorBldg && candY <= doorBldg.y + doorBldg.h + 2 && me.y >= doorBldg.y + doorBldg.h - 6) {
           const layout = BI.getBuildingLayout(doorBldg);
+          triggerExteriorDoorSwing(gl3d, doorBldg.id);
           me.buildingId = doorBldg.id;
           me.floor = 0;
           me.elevation = layout.baseY;
           me.x = Math.max(layout.walkBounds.minX, Math.min(layout.walkBounds.maxX, candX));
           me.y = Math.min(layout.walkBounds.maxY, doorBldg.y + doorBldg.h - 14);
+          const rm = BI.getRoomAt(layout, 0, me.x, me.y);
+          me.roomId = rm ? rm.id : null;
         } else {
           const next = resolveCollisions(candX, candY);
           me.x = next.x;
           me.y = next.y;
+          me.roomId = null;
           me.elevation = getGroundHeight(me.x, me.y);
         }
       }
@@ -1500,18 +1562,20 @@
     const desiredElev = me.buildingId ? (me.elevation ?? 2.6) : getGroundHeight(me.x, me.y);
     camera.elev += (desiredElev - camera.elev) * Math.min(1, dt * 8);
 
-    // Update HUD zone badge & traffic/civic pill
+    // Update HUD zone badge & location breadcrumb
     const BI = window.BuildingInteriors;
+    const zone = getZoneAt(me.x, me.y);
     if (me.buildingId && BI) {
       const b = BUILDINGS.find((bld) => bld.id === me.buildingId);
       const layout = b ? BI.getBuildingLayout(b) : null;
       if (b && layout) {
         const flLabel = BI.getFloorLabel(layout, me.floor || 0);
+        const rm = BI.getRoomAt(layout, me.floor || 0, me.x, me.y);
+        const rmName = rm ? rm.name : flLabel;
         zoneJpEl.textContent = `${b.jp} • ${flLabel}`;
-        zoneEnEl.textContent = `${b.label} — ${flLabel}`;
+        zoneEnEl.textContent = `${zone.name.split(' ')[0]} > ${b.label} > ${rmName} (${flLabel})`;
       }
     } else {
-      const zone = getZoneAt(me.x, me.y);
       zoneJpEl.textContent = zone.jp;
       zoneEnEl.textContent = zone.name;
     }
@@ -1526,7 +1590,7 @@
     const env = getThemeEnv(themeName);
     const me = players.get(selfId);
 
-    // Scenic camera orbit behind join screen, or smooth 3rd-person follow with occlusion safety
+    // Scenic camera orbit behind join screen, or smooth 3rd-person follow with interior anti-clipping
     let camTargetX = camera.x;
     let camTargetZ = camera.y;
     let camEye;
@@ -1540,15 +1604,24 @@
     } else {
       const zScale = camera.zoom;
       const inBldg = Boolean(me && me.buildingId);
-      const rad = (inBldg ? 185 : 225) * zScale;
-      const height = Math.max(68, ((inBldg ? 132 : 165) + camera.orbitPitch * 180) * zScale);
+      const bldg = inBldg ? BUILDINGS.find((bld) => bld.id === me.buildingId) : null;
+      const narrowRoom = bldg && Math.min(bldg.w, bldg.h) < 160;
+      const rad = (inBldg ? (narrowRoom ? 128 : 162) : 225) * zScale;
+      const height = Math.max(64, ((inBldg ? 118 : 165) + camera.orbitPitch * 180) * zScale);
       const yaw = camera.orbitYaw;
       const baseElev = camera.elev || 0;
-      camEye = [
-        camTargetX + Math.sin(yaw) * rad,
-        baseElev + height,
-        camTargetZ + Math.cos(yaw) * rad
-      ];
+      let eyeX = camTargetX + Math.sin(yaw) * rad;
+      let eyeY = baseElev + height;
+      let eyeZ = camTargetZ + Math.cos(yaw) * rad;
+
+      // Clamp indoor camera away from north/west/east partition/exterior walls so camera never clips
+      if (bldg) {
+        eyeX = Math.max(bldg.x - 45, Math.min(bldg.x + bldg.w + 45, eyeX));
+        eyeY = Math.max(baseElev + 74, eyeY);
+        if (eyeZ < bldg.y + 8) eyeZ = bldg.y + 8;
+      }
+
+      camEye = [eyeX, eyeY, eyeZ];
       camLook = [camTargetX, baseElev + 24, camTargetZ - 6];
       if (me) {
         focusPos = {
@@ -1563,13 +1636,27 @@
 
     const nearestSpot = getNearestInteractable(me);
     const insideState = me && me.buildingId
-      ? { buildingId: me.buildingId, floor: me.floor || 0, elevation: me.elevation ?? 2.6 }
+      ? { buildingId: me.buildingId, floor: me.floor || 0, elevation: me.elevation ?? 2.6, doorStates }
       : null;
     drawWorld(gl3d, dt, timeSec, themeName, camTargetX, camTargetZ, occupiedSeats, nearestSpot ? nearestSpot.id : null, walkTarget, accidents, insideState);
 
     const activeIds = new Set();
     const inView = (x, y, padX = 1450, padZ = 1250) =>
       Math.abs(x - camTargetX) <= padX && Math.abs(y - camTargetZ) <= padZ;
+
+    const isPlayerVisibleToMe = (p) => {
+      if (p.id === selfId) return true;
+      if (p.buildingId) {
+        if (me && me.buildingId === p.buildingId) {
+          return (p.floor || 0) <= (me.floor || 0);
+        }
+        const BI2 = window.BuildingInteriors;
+        const b2 = BI2 ? BUILDINGS.find((b) => b.id === p.buildingId) : null;
+        const l2 = b2 ? BI2.getBuildingLayout(b2) : null;
+        return Boolean(l2 && l2.hasRoof && (p.floor || 0) >= l2.interiorFloors);
+      }
+      return true;
+    };
 
     for (const [id, npc] of npcs) {
       activeIds.add(id);
@@ -1582,6 +1669,7 @@
     }
 
     for (const [id, p] of players) {
+      if (!isPlayerVisibleToMe(p)) continue;
       activeIds.add(id);
       const distToCam = Math.hypot(p.x - camTargetX, p.y - camTargetZ);
       const pGroundY = p.buildingId ? (p.elevation ?? 2.6) : undefined;
@@ -1617,7 +1705,7 @@
         overlayItems.push({ entity: npc, isSelf: false, projFeet, projHead });
       }
       for (const [id, p] of players) {
-        if (!inView(p.x, p.y)) continue;
+        if (!inView(p.x, p.y) || !isPlayerVisibleToMe(p)) continue;
         const baseGY = p.buildingId ? (p.elevation ?? 2.6) : getGroundHeight(p.x, p.y);
         const gY = baseGY + (p.jumpY || 0);
         const seatOff = p.sittingOn ? 4.5 : 0;
@@ -1649,6 +1737,78 @@
   function renderMinimap() {
     const mw = minimapCanvas.width;
     const mh = minimapCanvas.height;
+    const me = players.get(selfId);
+    const BI = window.BuildingInteriors;
+
+    if (me && me.buildingId && BI) {
+      const b = BUILDINGS.find((bld) => bld.id === me.buildingId);
+      const layout = b ? BI.getBuildingLayout(b) : null;
+      if (b && layout) {
+        const curFl = me.floor || 0;
+        minimapCtx.fillStyle = '#090f22';
+        minimapCtx.fillRect(0, 0, mw, mh);
+
+        const pad = 12;
+        const scale = Math.min((mw - pad * 2) / b.w, (mh - pad * 2) / b.h);
+        const ox = (mw - b.w * scale) * 0.5;
+        const oy = (mh - b.h * scale) * 0.5;
+        const px = (wx) => ox + (wx - b.x) * scale;
+        const py = (wy) => oy + (wy - b.y) * scale;
+
+        // Building footprint
+        minimapCtx.fillStyle = '#1e293b';
+        minimapCtx.fillRect(ox, oy, b.w * scale, b.h * scale);
+        minimapCtx.strokeStyle = '#38bdf8';
+        minimapCtx.lineWidth = 1.5;
+        minimapCtx.strokeRect(ox, oy, b.w * scale, b.h * scale);
+
+        // Interior partition walls
+        minimapCtx.fillStyle = '#94a3b8';
+        for (const w of layout.walls) {
+          if (w.floor !== curFl) continue;
+          minimapCtx.fillRect(px(w.x), py(w.y), Math.max(1, w.w * scale), Math.max(1, w.h * scale));
+        }
+
+        // Staircases connecting floor
+        for (const st of layout.stairs) {
+          if (st.fromFloor !== curFl && st.toFloor !== curFl) continue;
+          const syMin = Math.min(st.yBottom, st.yTop);
+          const syH = Math.abs(st.yTop - st.yBottom);
+          minimapCtx.fillStyle = st.fromFloor === curFl ? 'rgba(251, 191, 36, 0.55)' : 'rgba(56, 189, 248, 0.45)';
+          minimapCtx.fillRect(px(st.x - st.width * 0.5), py(syMin), Math.max(3, st.width * scale), Math.max(4, syH * scale));
+        }
+
+        // Room Doors (green=open, red=locked, amber=closed)
+        for (const d of layout.doors) {
+          if (d.floor !== curFl) continue;
+          const isOpen = Boolean(doorStates[d.id]);
+          minimapCtx.fillStyle = isOpen ? '#22c55e' : d.locked ? '#ef4444' : '#facc15';
+          minimapCtx.fillRect(px(d.x - d.width * 0.5), py(d.y - 3), Math.max(3, d.width * scale), 3);
+        }
+
+        // Exterior Entrance/Exit on Ground Floor
+        if (curFl === 0) {
+          minimapCtx.fillStyle = '#10b981';
+          minimapCtx.fillRect(px(layout.door.x - layout.door.width * 0.5), py(layout.door.y - 3), Math.max(6, layout.door.width * scale), 4);
+        }
+
+        // Floor label
+        minimapCtx.fillStyle = '#e2e8f0';
+        minimapCtx.font = 'bold 10px sans-serif';
+        minimapCtx.fillText(`${BI.getFloorLabel(layout, curFl)}`, 6, 12);
+
+        // Players in same building & floor
+        for (const [id, p] of players) {
+          if (p.buildingId !== me.buildingId || (p.floor || 0) !== curFl) continue;
+          minimapCtx.fillStyle = id === selfId ? '#f472b6' : '#38bdf8';
+          minimapCtx.beginPath();
+          minimapCtx.arc(px(p.x), py(p.y), id === selfId ? 3.8 : 2.8, 0, Math.PI * 2);
+          minimapCtx.fill();
+        }
+        return;
+      }
+    }
+
     const sx = mw / WORLD_WIDTH;
     const sy = mh / WORLD_HEIGHT;
 
