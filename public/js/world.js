@@ -5,8 +5,20 @@ import {
   buildShopInteriorTexture
 } from './pbr-materials.js';
 
-const { WORLD_WIDTH, WORLD_HEIGHT, STREETS, CONNECTOR_STREETS, BUILDINGS, PLAYGROUNDS, INTERACTABLES, TREES } =
-  window.WorldData;
+const {
+  WORLD_WIDTH,
+  WORLD_HEIGHT,
+  STREETS,
+  CONNECTOR_STREETS,
+  EXTENSION_ROADS = [],
+  WATER_CHANNELS = [],
+  BRIDGES = [],
+  LANDMARKS = [],
+  BUILDINGS,
+  PLAYGROUNDS,
+  INTERACTABLES,
+  TREES
+} = window.WorldData;
 
 const THEMES = {
   night: {
@@ -110,12 +122,22 @@ export function getThemeEnv(themeName) {
 }
 
 export function getGroundHeight(x, y) {
+  for (const br of BRIDGES) {
+    if (x >= br.x && x <= br.x + br.w && y >= br.y && y <= br.y + br.h) {
+      const t = br.orient === 'h' ? (x - br.x) / br.w : (y - br.y) / br.h;
+      return Math.sin(Math.max(0, Math.min(1, t)) * Math.PI) * (br.deckHeight || 7.5);
+    }
+  }
   for (const st of STREETS) {
     if (x >= st.x && x <= st.x + st.w && y >= st.y && y <= st.y + st.h) return 0.0;
   }
   for (const st of CONNECTOR_STREETS) {
     if (x >= st.x && x <= st.x + st.w && y >= st.y && y <= st.y + st.h) return 0.0;
   }
+  for (const st of EXTENSION_ROADS) {
+    if (x >= st.x && x <= st.x + st.w && y >= st.y && y <= st.y + st.h) return 0.0;
+  }
+  if (x >= 1280 && x <= 5250 && y >= 5200 && y <= 5760) return 0.0; // Airport apron & runway
   if (x >= 24 && x <= WORLD_WIDTH - 24 && y >= 24 && y <= WORLD_HEIGHT - 24) return 2.5;
   return 0.0;
 }
@@ -282,7 +304,7 @@ class CitySceneController {
     const laneDashGeoV = new THREE.PlaneGeometry(3.5, 24);
     const dashTransforms = [];
 
-    for (const st of STREETS) {
+    for (const st of [...STREETS, ...EXTENSION_ROADS]) {
       if (st.orient === 'h') {
         const cy = st.y + st.h / 2;
         if (st.isMain) {
@@ -294,7 +316,7 @@ class CitySceneController {
             root.add(med);
           }
         }
-        for (let lx = 60; lx < WORLD_WIDTH - 60; lx += 56) {
+        for (let lx = st.x + 60; lx < st.x + st.w - 60; lx += 56) {
           if (st.isMain) {
             dashTransforms.push({ x: lx, z: cy - 34, horiz: true });
             dashTransforms.push({ x: lx, z: cy + 34, horiz: true });
@@ -313,7 +335,7 @@ class CitySceneController {
             root.add(med);
           }
         }
-        for (let lz = 60; lz < WORLD_HEIGHT - 60; lz += 56) {
+        for (let lz = st.y + 60; lz < st.y + st.h - 60; lz += 56) {
           dashTransforms.push({ x: cx, z: lz, horiz: false });
         }
       }
@@ -612,13 +634,14 @@ class CitySceneController {
     // 3. 112 Buildings with PBR Concrete / Wood / Kawara Roofs / Shop Interiors & Reflection Glass
     this.buildAllBuildings(root);
 
-    // 4. Vermilion Torii Gate, 4 Playgrounds, 14 Interactables, Trees, Lanterns, Overpass
+    // 4. Vermilion Torii Gate, 4 Playgrounds, 14 Interactables, Trees, Lanterns, Overpass & Extended Tamil Nadu Landmarks
     this.buildToriiGate(root);
     this.buildPlaygrounds(root);
     this.buildInteractables(root);
     this.buildTrees(root);
     this.buildOverheadLanterns(root);
     this.buildTrainOverpass(root);
+    this.buildMapExtensions(root, sidewalkMat, grassMat, parkPathMat, asphaltMat);
 
     // 5. Drifting Sakura Petals InstancedMesh + Walk Target Ring
     this.buildPetalsAndWalkRing();
@@ -1966,6 +1989,34 @@ class CitySceneController {
         car.group.visible = cxCar >= it.westClipX && cxCar <= it.eastClipX;
       }
     }
+
+    // Rotate Airport ATC Surveillance Radar & Animate Live Jet Takeoff/Flyover/Landing
+    if (this.atcRadar) {
+      this.atcRadar.rotation.y = timeSec * 1.6;
+    }
+    if (this.airportPlane) {
+      const cyc = timeSec % 32;
+      const p = this.airportPlane;
+      if (cyc < 10) {
+        const u = cyc / 10;
+        const accel = u * u;
+        p.position.set(1500 + accel * 2900, 1.0 + Math.max(0, (u - 0.65) * 48), 5555);
+        p.rotation.set(0, 0, u > 0.65 ? (u - 0.65) * 0.55 : 0);
+      } else if (cyc < 19) {
+        const u = (cyc - 10) / 9;
+        p.position.set(4400 + u * 2200, 17 + u * 260, 5555 - Math.sin(u * Math.PI) * 140);
+        p.rotation.set(0.05, 0.12, 0.22);
+      } else if (cyc < 24) {
+        const u = (cyc - 19) / 5;
+        p.position.set(800 + u * 350, 220 - u * 110, 5555);
+        p.rotation.set(0, 0, -0.1);
+      } else {
+        const u = (cyc - 24) / 8;
+        const easeOut = 1 - Math.pow(1 - u, 2);
+        p.position.set(1150 + easeOut * 350, Math.max(1.0, (1 - easeOut) * 110), 5555);
+        p.rotation.set(0, 0, u < 0.85 ? -0.1 : 0);
+      }
+    }
   }
 
   buildStationInteriorDetails(g, b, layout, fl, flH, partH, wallMat, partWallMat, railMat, trimMat) {
@@ -2169,6 +2220,335 @@ class CitySceneController {
         this.addBox(g, sx, fy1 + partH * 0.5, b.y + 12, 10, partH, 8, wallMat, true, true);
       }
     }
+  }
+
+  buildMapExtensions(root, sidewalkMat, grassMat, parkPathMat, asphaltMat) {
+    // 1. Land Base Slabs for Extended Anna Nagar East & Southern Airport Zone (leaving Water Channels clear!)
+    const curbMat = new THREE.MeshStandardMaterial({ color: 0x526184, roughness: 0.78 });
+    const addExtSlab = (x, y, w, h, mat) => {
+      this.addBox(root, x + w * 0.5, 1.25, y + h * 0.5, w + 4, 2.5, h + 4, curbMat, false, true);
+      this.addBox(root, x + w * 0.5, 1.33, y + h * 0.5, w, 2.5, h, mat, false, true);
+    };
+    addExtSlab(5760, 24, 1600, 641, sidewalkMat);
+    addExtSlab(5760, 795, 1600, 1405, sidewalkMat);
+    addExtSlab(5760, 2326, 1600, 1354, sidewalkMat);
+    addExtSlab(5760, 3806, 1600, 754, sidewalkMat);
+    addExtSlab(24, 4740, 1016, 1220, grassMat);
+    addExtSlab(1150, 4740, 2270, 460, sidewalkMat);
+    addExtSlab(3546, 4740, 1914, 460, sidewalkMat);
+    addExtSlab(5540, 4740, 1820, 1220, grassMat);
+
+    // 2. Buckingham Canal & Adyar River Shimmering Animated Water Channels + Embankments
+    const riverWaterMat = new THREE.MeshPhysicalMaterial({
+      color: 0x0369a1,
+      emissive: 0x0c4a6e,
+      emissiveIntensity: 0.22,
+      roughness: 0.08,
+      metalness: 0.16,
+      clearcoat: 1.0,
+      normalMap: this.waterNormalMap,
+      normalScale: new THREE.Vector2(0.8, 0.8),
+      transparent: true,
+      opacity: 0.88
+    });
+    const bankMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.82 });
+    for (const wc of WATER_CHANNELS) {
+      const rMesh = new THREE.Mesh(new THREE.PlaneGeometry(wc.w, wc.h), riverWaterMat);
+      rMesh.rotation.x = -Math.PI / 2;
+      rMesh.position.set(wc.x + wc.w * 0.5, -0.02, wc.y + wc.h * 0.5);
+      rMesh.receiveShadow = true;
+      root.add(rMesh);
+      if (wc.w > wc.h) {
+        this.addBox(root, wc.x + wc.w * 0.5, 1.2, wc.y, wc.w, 2.6, 8, bankMat, false, true);
+        this.addBox(root, wc.x + wc.w * 0.5, 1.2, wc.y + wc.h, wc.w, 2.6, 8, bankMat, false, true);
+      } else {
+        this.addBox(root, wc.x, 1.2, wc.y + wc.h * 0.5, 8, 2.6, wc.h, bankMat, false, true);
+        this.addBox(root, wc.x + wc.w, 1.2, wc.y + wc.h * 0.5, 8, 2.6, wc.h, bankMat, false, true);
+      }
+    }
+
+    // 3. 6 Architectural 3D Bridges crossing Buckingham Canal & Adyar River
+    const brDeckMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55 });
+    const brArchMat = new THREE.MeshPhysicalMaterial({ color: 0xf8fafc, roughness: 0.35, clearcoat: 0.35 });
+    const brSteelMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.8, roughness: 0.25 });
+    const brGlowMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfbbf24, emissiveIntensity: 1.25 });
+    this.glowMaterials.push({ mat: brGlowMat, base: 1.25, minDay: 0.2 });
+
+    for (const br of BRIDGES) {
+      const isH = br.orient === 'h';
+      const span = isH ? br.w : br.h;
+      const width = isH ? br.h : br.w;
+      const cx = br.x + br.w * 0.5;
+      const cz = br.y + br.h * 0.5;
+      const segs = 12;
+
+      const bg = new THREE.Group();
+      bg.position.set(cx, 0, cz);
+      if (!isH) bg.rotation.y = Math.PI / 2;
+
+      for (let i = 0; i < segs; i++) {
+        const t0 = i / segs;
+        const t1 = (i + 1) / segs;
+        const tm = (t0 + t1) * 0.5;
+        const h0 = Math.sin(t0 * Math.PI) * br.deckHeight;
+        const h1 = Math.sin(t1 * Math.PI) * br.deckHeight;
+        const hm = (h0 + h1) * 0.5;
+        const segLen = span / segs + 1.5;
+        const pitch = Math.atan2(h1 - h0, span / segs);
+        const segMesh = new THREE.Mesh(UNIT_BOX_GEO, brDeckMat);
+        segMesh.scale.set(segLen, 3.2, width);
+        segMesh.position.set(-span * 0.5 + tm * span, hm - 1.4, 0);
+        segMesh.rotation.z = pitch;
+        segMesh.receiveShadow = true;
+        bg.add(segMesh);
+        for (const gz of [-width * 0.48, width * 0.48]) {
+          const rail = new THREE.Mesh(UNIT_BOX_GEO, brSteelMat);
+          rail.scale.set(segLen, 4.2, 2.2);
+          rail.position.set(-span * 0.5 + tm * span, hm + 2.2, gz);
+          rail.rotation.z = pitch;
+          bg.add(rail);
+        }
+      }
+
+      for (const px of [-span * 0.28, span * 0.28]) {
+        for (const pz of [-width * 0.42, width * 0.42]) {
+          this.addBox(bg, px, -2, pz, 12, 16, 12, brArchMat, true, true);
+        }
+      }
+
+      if (br.style === 'arch') {
+        const archR = span * 0.36;
+        for (const az of [-width * 0.47, width * 0.47]) {
+          const arch = new THREE.Mesh(new THREE.TorusGeometry(archR, 3.2, 8, 20, Math.PI), brArchMat);
+          arch.position.set(0, br.deckHeight * 0.65, az);
+          bg.add(arch);
+          const neonRib = new THREE.Mesh(new THREE.TorusGeometry(archR - 3.2, 0.9, 6, 18, Math.PI), brGlowMat);
+          neonRib.position.set(0, br.deckHeight * 0.65, az);
+          bg.add(neonRib);
+        }
+      } else if (br.style === 'cable') {
+        for (const px of [-span * 0.22, span * 0.22]) {
+          for (const pz of [-width * 0.48, width * 0.48]) {
+            this.addBox(bg, px, 56, pz, 7, 112, 7, brArchMat, true, true);
+            this.addBox(bg, px, 112, pz, 9, 4, 9, brGlowMat, false, false);
+            for (const tx of [-64, -36, 36, 64]) {
+              const dx = tx;
+              const dy = -102;
+              const cLen = Math.hypot(dx, dy);
+              const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, cLen, 6), brSteelMat);
+              cable.position.set(px + dx * 0.5, 58, pz);
+              cable.rotation.z = Math.atan2(dx, dy);
+              bg.add(cable);
+            }
+          }
+          this.addBox(bg, px, 88, 0, 5, 6, width, brArchMat, true, false);
+        }
+      }
+      root.add(bg);
+    }
+
+    // 4. Anna Arch Monument (அண்ணா வளைவு — Spanning over Anna Arch Parkway at x: 5906)
+    const aaX = 5906;
+    const aaZ = 730;
+    const aaMat = new THREE.MeshPhysicalMaterial({ color: 0xf8fafc, roughness: 0.35, clearcoat: 0.4 });
+    const aaGoldMat = new THREE.MeshPhysicalMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.35, metalness: 0.78, roughness: 0.25 });
+    const aaGroup = new THREE.Group();
+    for (const pz of [639, 821]) {
+      this.addBox(aaGroup, aaX, 16, pz, 34, 32, 40, aaMat, true, true);
+      this.addBox(aaGroup, aaX, 33, pz, 38, 4, 44, aaGoldMat, false, false);
+    }
+    for (const ax of [aaX - 10, aaX + 10]) {
+      const twinArch = new THREE.Mesh(new THREE.TorusGeometry(91, 5.2, 10, 28, Math.PI), aaMat);
+      twinArch.rotation.y = Math.PI / 2;
+      twinArch.position.set(ax, 28, aaZ);
+      twinArch.castShadow = true;
+      aaGroup.add(twinArch);
+    }
+    const aaSignTex = makeSignTexture(this.engine, { jp: 'அண்ணா வளைவு', label: 'ANNA ARCH GATEWAY', accent: '#f59e0b' });
+    const aaSignMat = new THREE.MeshStandardMaterial({ map: aaSignTex, emissiveMap: aaSignTex, emissive: 0xffffff, emissiveIntensity: 0.9 });
+    this.glowMaterials.push({ mat: aaSignMat, base: 0.9, minDay: 0.25 });
+    this.addBox(aaGroup, aaX, 118, aaZ, 26, 22, 116, aaMat, true, false);
+    this.addBox(aaGroup, aaX - 13.5, 118, aaZ, 0.8, 19, 108, aaSignMat, false, false);
+    this.addBox(aaGroup, aaX + 13.5, 118, aaZ, 0.8, 19, 108, aaSignMat, false, false);
+    const crownSpire = new THREE.Mesh(new THREE.ConeGeometry(8, 22, 8), aaGoldMat);
+    crownSpire.position.set(aaX, 140, aaZ);
+    aaGroup.add(crownSpire);
+    root.add(aaGroup);
+
+    // 5. Anna Nagar Tower & Lush Octagonal Tower Park (x: 6180..6720, y: 160..630)
+    const tx = 6454, tz = 384;
+    addExtSlab(6180, 160, 540, 470, grassMat);
+    const radialDisc = new THREE.Mesh(new THREE.CylinderGeometry(165, 168, 2.9, 24), parkPathMat);
+    radialDisc.position.set(tx, 1.8, tz);
+    radialDisc.receiveShadow = true;
+    root.add(radialDisc);
+
+    const twMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.45 });
+    const twTealMat = new THREE.MeshStandardMaterial({ color: 0x0d9488, roughness: 0.38 });
+    const twGlowMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0x38bdf8, emissiveIntensity: 0.85 });
+    this.glowMaterials.push({ mat: twGlowMat, base: 0.85, minDay: 0.2 });
+
+    const twBase = new THREE.Mesh(new THREE.CylinderGeometry(36, 42, 14, 16), twMat);
+    twBase.position.set(tx, 10, tz);
+    twBase.castShadow = true;
+    const twCore = new THREE.Mesh(new THREE.CylinderGeometry(14, 24, 165, 16), twMat);
+    twCore.position.set(tx, 96, tz);
+    twCore.castShadow = true;
+    root.add(twBase, twCore);
+    for (let h = 24; h <= 162; h += 16) {
+      const rRing = new THREE.Mesh(new THREE.TorusGeometry(24 - (h - 24) * 0.055, 2.2, 8, 20), twTealMat);
+      rRing.rotation.x = Math.PI / 2 + 0.14;
+      rRing.rotation.y = h * 0.18;
+      rRing.position.set(tx, h, tz);
+      root.add(rRing);
+    }
+    const obsDeck = new THREE.Mesh(new THREE.CylinderGeometry(36, 20, 18, 20), twMat);
+    obsDeck.position.set(tx, 184, tz);
+    const obsGlass = new THREE.Mesh(new THREE.CylinderGeometry(34, 34, 12, 20), twGlowMat);
+    obsGlass.position.set(tx, 198, tz);
+    const obsCap = new THREE.Mesh(new THREE.ConeGeometry(38, 22, 12), twTealMat);
+    obsCap.position.set(tx, 215, tz);
+    root.add(obsDeck, obsGlass, obsCap);
+
+    // 6. Chennai International Airport (Runway 07/25, Terminal, Aerobridges, ATC Tower, Hangar, Jets!)
+    const tarmacMat = asphaltMat;
+    const concreteApronMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.65 });
+    const termGlassMat = new THREE.MeshPhysicalMaterial({ color: 0x7dd3fc, roughness: 0.08, metalness: 0.25, clearcoat: 1.0, transparent: true, opacity: 0.66 });
+    const termRoofMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.45, roughness: 0.35 });
+    const rwWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
+    const rwBlueMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.6 });
+    const rwAmberMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 1.3 });
+    this.glowMaterials.push({ mat: rwBlueMat, base: 1.6, minDay: 0.25 }, { mat: rwAmberMat, base: 1.3, minDay: 0.25 });
+
+    const apron = new THREE.Mesh(new THREE.PlaneGeometry(3950, 210), concreteApronMat);
+    apron.rotation.x = -Math.PI / 2;
+    apron.position.set(3250, 0.04, 5305);
+    apron.receiveShadow = true;
+    const runway = new THREE.Mesh(new THREE.PlaneGeometry(3900, 300), tarmacMat);
+    runway.rotation.x = -Math.PI / 2;
+    runway.position.set(3250, 0.06, 5560);
+    runway.receiveShadow = true;
+    root.add(apron, runway);
+
+    const rwIm = new THREE.InstancedMesh(new THREE.PlaneGeometry(54, 7), rwWhiteMat, 38);
+    const rwM = new THREE.Matrix4();
+    const rwQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+    const rwS = new THREE.Vector3(1, 1, 1);
+    const rwP = new THREE.Vector3();
+    for (let i = 0; i < 38; i++) {
+      rwP.set(1450 + i * 96, 0.14, 5560);
+      rwM.compose(rwP, rwQ, rwS);
+      rwIm.setMatrixAt(i, rwM);
+    }
+    rwIm.instanceMatrix.needsUpdate = true;
+    root.add(rwIm);
+    for (const endX of [1360, 5140]) {
+      for (let kz = -110; kz <= 110; kz += 28) {
+        this.addBox(root, endX, 0.16, 5560 + kz, 70, 0.2, 12, rwWhiteMat, false, false);
+      }
+    }
+    for (let lx = 1360; lx <= 5140; lx += 220) {
+      this.addBox(root, lx, 1.4, 5412, 4, 2.8, 4, rwBlueMat, false, false);
+      this.addBox(root, lx, 1.4, 5708, 4, 2.8, 4, rwBlueMat, false, false);
+    }
+
+    const txMid = 3010, tzMid = 5055;
+    this.addBox(root, txMid, 36, tzMid, 1180, 72, 230, termGlassMat, true, true);
+    this.addBox(root, txMid, 4, tzMid, 1196, 8, 246, concreteApronMat, false, true);
+    for (const wingX of [txMid - 300, txMid, txMid + 300]) {
+      const wingRoof = new THREE.Mesh(new THREE.CylinderGeometry(165, 165, 380, 14, 1, false, 0, Math.PI), termRoofMat);
+      wingRoof.rotation.z = Math.PI / 2;
+      wingRoof.scale.set(0.32, 1, 0.92);
+      wingRoof.position.set(wingX, 72, tzMid);
+      wingRoof.castShadow = true;
+      root.add(wingRoof);
+    }
+    const apSignTex = makeSignTexture(this.engine, { jp: 'சென்னை பன்னாட்டு விமான நிலையம்', label: 'CHENNAI INTERNATIONAL AIRPORT (MAA)', accent: '#38bdf8' });
+    const apSignMat = new THREE.MeshStandardMaterial({ map: apSignTex, emissiveMap: apSignTex, emissive: 0xffffff, emissiveIntensity: 0.95 });
+    this.glowMaterials.push({ mat: apSignMat, base: 0.95, minDay: 0.25 });
+    this.addBox(root, txMid, 82, 4938, 360, 44, 6, apSignMat, false, false);
+    this.addBox(root, txMid, 82, 5172, 360, 44, 6, apSignMat, false, false);
+
+    for (const jx of [2715, 3010, 3335]) {
+      this.addBox(root, jx, 26, 5212, 18, 14, 72, termRoofMat, true, false);
+      this.addBox(root, jx, 13, 5240, 10, 26, 10, concreteApronMat, true, true);
+    }
+
+    const atcX = 3826, atcZ = 5046;
+    const atcShaft = new THREE.Mesh(new THREE.CylinderGeometry(18, 30, 210, 14), twMat);
+    atcShaft.position.set(atcX, 108, atcZ);
+    atcShaft.castShadow = true;
+    const atcCab = new THREE.Mesh(new THREE.CylinderGeometry(36, 22, 26, 14), termGlassMat);
+    atcCab.position.set(atcX, 224, atcZ);
+    const atcCap = new THREE.Mesh(new THREE.CylinderGeometry(38, 36, 8, 14), termRoofMat);
+    atcCap.position.set(atcX, 240, atcZ);
+    root.add(atcShaft, atcCab, atcCap);
+    this.atcRadar = new THREE.Group();
+    this.atcRadar.position.set(atcX, 254, atcZ);
+    this.addBox(this.atcRadar, 0, -4, 0, 4, 12, 4, brSteelMat, false, false);
+    this.addBox(this.atcRadar, 0, 4, 0, 26, 7, 3, rwAmberMat, false, false);
+    root.add(this.atcRadar);
+
+    this.addBox(root, 1960, 2, 5070, 420, 4, 160, concreteApronMat, false, true);
+    const hgVault = new THREE.Mesh(new THREE.CylinderGeometry(100, 100, 420, 16, 1, false, 0, Math.PI), termRoofMat);
+    hgVault.rotation.z = Math.PI / 2;
+    hgVault.rotation.y = Math.PI / 2;
+    hgVault.scale.set(1, 1, 0.72);
+    hgVault.position.set(1960, 4, 5070);
+    hgVault.castShadow = true;
+    root.add(hgVault);
+
+    const buildJetAirliner = () => {
+      const jet = new THREE.Group();
+      const fuseMat = new THREE.MeshPhysicalMaterial({ color: 0xf8fafc, roughness: 0.22, clearcoat: 0.85 });
+      const tailMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.32 });
+      const wingMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.45, roughness: 0.35 });
+      const engMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.75, roughness: 0.3 });
+
+      const fuse = new THREE.Mesh(new THREE.CylinderGeometry(11, 11, 118, 16), fuseMat);
+      fuse.rotation.z = Math.PI / 2;
+      fuse.position.set(0, 18, 0);
+      fuse.castShadow = true;
+      const nose = new THREE.Mesh(new THREE.SphereGeometry(11, 14, 12), fuseMat);
+      nose.scale.set(1.9, 1, 1);
+      nose.position.set(58, 17, 0);
+      const tailCone = new THREE.Mesh(new THREE.ConeGeometry(10.8, 28, 14), tailMat);
+      tailCone.rotation.z = Math.PI / 2;
+      tailCone.position.set(-68, 18, 0);
+      const wingL = new THREE.Mesh(UNIT_BOX_GEO, wingMat);
+      wingL.scale.set(28, 2.2, 62);
+      wingL.position.set(-4, 15, -36);
+      wingL.rotation.y = -0.34;
+      const wingR = new THREE.Mesh(UNIT_BOX_GEO, wingMat);
+      wingR.scale.set(28, 2.2, 62);
+      wingR.position.set(-4, 15, 36);
+      wingR.rotation.y = 0.34;
+      const vFin = new THREE.Mesh(UNIT_BOX_GEO, tailMat);
+      vFin.scale.set(22, 26, 2.6);
+      vFin.position.set(-54, 34, 0);
+      vFin.rotation.z = 0.28;
+      jet.add(fuse, nose, tailCone, wingL, wingR, vFin);
+      for (const ez of [-28, 28]) {
+        const eng = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.4, 16, 12), engMat);
+        eng.rotation.z = Math.PI / 2;
+        eng.position.set(4, 11, ez);
+        jet.add(eng);
+      }
+      this.addBox(jet, 42, 6, 0, 3, 12, 3, engMat, false, false);
+      this.addBox(jet, -12, 6, -16, 3, 12, 3, engMat, false, false);
+      this.addBox(jet, -12, 6, 16, 3, 12, 3, engMat, false, false);
+      return jet;
+    };
+
+    for (const jx of [2715, 3335]) {
+      const parked = buildJetAirliner();
+      parked.position.set(jx, 0, 5310);
+      parked.rotation.y = Math.PI / 2;
+      root.add(parked);
+    }
+    this.airportPlane = buildJetAirliner();
+    this.airportPlane.position.set(1500, 1, 5555);
+    this.engine.dynamicWorldRoot.add(this.airportPlane);
   }
 }
 
