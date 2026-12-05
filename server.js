@@ -5,6 +5,7 @@ const crypto = require('node:crypto');
 const { createWebSocketServer } = require('./lib/ws-server');
 const WorldData = require('./lib/world-data');
 const BuildingInteriors = require('./lib/building-interiors');
+const SaravanaStores = require('./lib/saravana-stores');
 const { TrafficSystem, POLICE_STATES, getVehicleSpec } = require('./lib/traffic-system');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -100,16 +101,38 @@ function createGameServer(options = {}) {
   const chatHistory = []; // last 40 global/system events for newly joined players
   const startTime = Date.now();
 
-  // Initialize NPC & autonomous service user state
-  const npcs = WorldData.NPCS.map((n, idx) => ({
-    ...n,
-    isNpc: true,
-    moving: false,
-    patrolIndex: 0,
-    waitUntil: 0,
-    lineIndex: idx % n.lines.length,
-    lastSpokeAt: 0
-  }));
+  // Initialize NPC & autonomous service user state (preserve Naveen + append isolated Saravana Stores interior staff/customers)
+  const naveenLines = [
+    'Welcome to Saravana Stores! What are you looking for today?',
+    'We have a beautiful collection of silk sarees & jewellery upstairs on Floor 1!',
+    'Please visit our second floor for men’s, women’s & kids fashion, or 3F for Home & Electronics.',
+    'Head up to the Rooftop Restaurant after shopping, and settle your basket at any Billing Counter!'
+  ];
+  const npcs = [
+    ...WorldData.NPCS.map((n, idx) => {
+      const isNaveen = n.id === 'bot_shop_2' && n.name === 'Naveen';
+      return {
+        ...n,
+        role: isNaveen ? 'Saravana Stores Guide' : n.role,
+        lines: isNaveen ? naveenLines : n.lines,
+        isNpc: true,
+        moving: false,
+        patrolIndex: 0,
+        waitUntil: 0,
+        lineIndex: isNaveen ? 0 : idx % n.lines.length,
+        lastSpokeAt: 0
+      };
+    }),
+    ...SaravanaStores.createSaravanaNPCs().map((n, idx) => ({
+      ...n,
+      isNpc: true,
+      moving: false,
+      patrolIndex: 0,
+      waitUntil: 0,
+      lineIndex: idx % n.lines.length,
+      lastSpokeAt: 0
+    }))
+  ];
 
   const trafficSystem = new TrafficSystem({
     players,
@@ -133,6 +156,10 @@ function createGameServer(options = {}) {
       y: Math.round(n.y * 10) / 10,
       dir: n.dir,
       moving: Boolean(n.moving),
+      buildingId: n.buildingId || null,
+      floor: n.floor || 0,
+      elevation: n.elevation ?? 2.5,
+      storeBldgId: n.storeBldgId || null,
       outfit: n.outfit,
       hairStyle: n.hairStyle,
       hairColor: n.hairColor,
@@ -246,6 +273,9 @@ function createGameServer(options = {}) {
       floor: 0,
       roomId: null,
       buildingPasses: {},
+      storeBasket: [],
+      storeOrders: [],
+      checkoutLock: false,
       elevation: 2.5,
       typing: false,
       itemBadge: null,
@@ -271,6 +301,8 @@ function createGameServer(options = {}) {
       serverTime: Date.now(),
       worldTimeOffset: Date.now() - startTime,
       civicScore: player.civicScore,
+      walletYen: player.walletYen ?? 60000,
+      storeBasket: player.storeBasket || [],
       rules: WorldData.CITY_RULES,
       trafficConfig: WorldData.TRAFFIC_CONFIG,
       players: Array.from(players.values()).map(publicPlayer),
@@ -670,6 +702,8 @@ function createGameServer(options = {}) {
     if (!isGreeting) return;
 
     for (const npc of npcs) {
+      if ((npc.buildingId || null) !== (player.buildingId || null)) continue;
+      if (npc.buildingId && (npc.floor || 0) !== (player.floor || 0)) continue;
       if (distance(player, npc) <= 220 && Date.now() - npc.lastSpokeAt > 4000) {
         npc.lastSpokeAt = Date.now();
         const reply = npc.lines[npc.lineIndex % npc.lines.length];
@@ -722,9 +756,44 @@ function createGameServer(options = {}) {
     // Check interactive City Service Users & NPCs first
     const npc = npcs.find((n) => n.id === msg.targetId);
     if (npc) {
+      if ((npc.buildingId || null) !== (player.buildingId || null)) return;
+      if (npc.buildingId && (npc.floor || 0) !== (player.floor || 0)) return;
       if (distance(player, npc) > 110) return;
       const now = Date.now();
       npc.lastSpokeAt = now;
+
+      if (npc.id === 'bot_shop_2' && npc.name === 'Naveen') {
+        const bCount = (player.storeBasket || []).reduce((acc, it) => acc + it.qty, 0);
+        const guideLine = bCount > 0
+          ? `Your selected products (${bCount} item${bCount > 1 ? 's' : ''}) are ready for billing inside Saravana Stores!`
+          : npc.lines[npc.lineIndex % npc.lines.length];
+        npc.lineIndex++;
+        sendTo(player.ws, {
+          type: 'system',
+          id: 'sys_' + now + '_' + player.id,
+          text: `🛍️ ${npc.name}: "${guideLine}"`,
+          timestamp: now
+        });
+        const npcChat = {
+          type: 'chat',
+          id: 'npcmsg_' + now + '_' + npc.id,
+          senderId: npc.id,
+          senderName: `${npc.name} [${npc.role}]`,
+          senderAccent: npc.accentColor,
+          channel: 'nearby',
+          isNpc: true,
+          text: guideLine,
+          x: npc.x,
+          y: npc.y,
+          timestamp: now
+        };
+        for (const [, other] of players) {
+          if (other.id === player.id || distance(npc, other) <= PROXIMITY_RADIUS) {
+            sendTo(other.ws, npcChat);
+          }
+        }
+        return;
+      }
 
       if (npc.roleType === 'police') {
         const tier =
@@ -1128,6 +1197,74 @@ function createGameServer(options = {}) {
       return true;
     }
 
+    // Saravana Stores interactive showroom stations (displays, billing, basket, security, fitting mirrors)
+    if (b.id === SaravanaStores.BUILDING_ID) {
+      if (st.action === 'browse_dept' || st.action === 'rooftop_restaurant') {
+        const deptKey = st.action === 'rooftop_restaurant' ? 'f4_restaurant' : st.deptKey;
+        sendTo(player.ws, {
+          type: 'store_open_panel',
+          mode: st.action === 'rooftop_restaurant' ? 'restaurant' : 'dept',
+          deptKey,
+          canCheckout: st.action === 'rooftop_restaurant',
+          stationId: st.id,
+          floor: st.floor,
+          storeBasket: player.storeBasket || [],
+          walletYen: player.walletYen ?? 60000
+        });
+        return true;
+      }
+      if (st.action === 'billing_counter') {
+        sendTo(player.ws, {
+          type: 'store_open_panel',
+          mode: 'billing',
+          canCheckout: true,
+          stationId: st.id,
+          floor: st.floor,
+          storeBasket: player.storeBasket || [],
+          walletYen: player.walletYen ?? 60000
+        });
+        return true;
+      }
+      if (st.action === 'basket_pickup') {
+        player.itemBadge = '🧺';
+        broadcast({ type: 'player_item', id: player.id, itemBadge: '🧺' });
+        sendTo(player.ws, {
+          type: 'store_open_panel',
+          mode: 'basket',
+          stationId: st.id,
+          floor: st.floor,
+          storeBasket: player.storeBasket || [],
+          walletYen: player.walletYen ?? 60000
+        });
+        sendTo(player.ws, {
+          type: 'system',
+          id: 'sys_' + now + '_' + player.id,
+          text: '🧺 Picked up a Saravana Stores shopping basket! Browse displays across floors 0F–3F and pay at any Billing Counter.',
+          timestamp: now
+        });
+        return true;
+      }
+      if (st.action === 'security_check') {
+        sendTo(player.ws, {
+          type: 'system',
+          id: 'sys_' + now + '_' + player.id,
+          text: '🛡️ Security Officer Muthu: Baggage scan clear — enjoy shopping at Saravana Stores!',
+          timestamp: now
+        });
+        return true;
+      }
+      if (st.action === 'fitting_mirror') {
+        broadcast({ type: 'player_emote', id: player.id, emote: 'sparkle', timestamp: now });
+        sendTo(player.ws, {
+          type: 'system',
+          id: 'sys_' + now + '_' + player.id,
+          text: `🪞 ${player.name} checked outfits in the 2F Changing Rooms & Full-Length Trial Mirrors!`,
+          timestamp: now
+        });
+        return true;
+      }
+    }
+
     const actionMap = {
       station_ticket:  { badge: '🎫', civic: 1, emote: 'sparkle', msg: `${player.name} picked up a Chennai Metro & Southern Railway Pass inside ${b.label}!` },
       eat_ramen:       { badge: '🍽️', civic: 0, emote: 'ramen',   msg: `${player.name} enjoyed a hot Ghee Roast Dosa & Sambar meal inside ${b.label}!` },
@@ -1239,9 +1376,14 @@ function createGameServer(options = {}) {
       return;
     }
 
-    // Serve shared world data & building interior layouts cleanly
-    if (urlPath === '/js/world-data.js' || urlPath === '/js/building-interiors.js') {
-      const targetFile = urlPath === '/js/world-data.js' ? 'world-data.js' : 'building-interiors.js';
+    // Serve shared world data, building interior layouts & Saravana Stores catalog cleanly
+    if (urlPath === '/js/world-data.js' || urlPath === '/js/building-interiors.js' || urlPath === '/js/saravana-stores.js') {
+      const targetFile =
+        urlPath === '/js/world-data.js'
+          ? 'world-data.js'
+          : urlPath === '/js/building-interiors.js'
+          ? 'building-interiors.js'
+          : 'saravana-stores.js';
       const worldPath = path.join(LIB_DIR, targetFile);
       fs.readFile(worldPath, (err, content) => {
         if (err) {
@@ -1348,6 +1490,145 @@ function createGameServer(options = {}) {
         case 'pay_fines':
           trafficSystem.payPlayerFines(player);
           break;
+        case 'store_basket_add': {
+          if (player.buildingId !== SaravanaStores.BUILDING_ID) return;
+          const reqId = msg.productId || msg.itemId;
+          const prod = SaravanaStores.PRODUCT_BY_ID.get(reqId);
+          if (!prod) return;
+          const addQty = Math.max(1, Math.min(10, Math.floor(Number(msg.qty) || 1)));
+          player.storeBasket = player.storeBasket || [];
+          const existing = player.storeBasket.find((it) => it.productId === prod.id);
+          if (existing) {
+            existing.qty = Math.min(20, existing.qty + addQty);
+          } else if (player.storeBasket.length < 25) {
+            player.storeBasket.push({
+              productId: prod.id,
+              name: prod.name,
+              price: prod.price,
+              category: prod.category,
+              icon: prod.icon,
+              floor: prod.floor,
+              qty: addQty
+            });
+          }
+          sendTo(player.ws, {
+            type: 'store_basket_sync',
+            action: 'added',
+            productName: prod.name,
+            storeBasket: player.storeBasket,
+            walletYen: player.walletYen ?? 60000
+          });
+          break;
+        }
+        case 'store_basket_update': {
+          if (player.buildingId !== SaravanaStores.BUILDING_ID) return;
+          player.storeBasket = player.storeBasket || [];
+          const reqId = msg.productId || msg.itemId;
+          const idx = player.storeBasket.findIndex((it) => it.productId === reqId);
+          if (idx === -1) return;
+          const nextQty = typeof msg.qty === 'number'
+            ? Math.floor(msg.qty)
+            : player.storeBasket[idx].qty + Math.floor(Number(msg.delta) || 0);
+          if (nextQty <= 0) {
+            player.storeBasket.splice(idx, 1);
+          } else {
+            player.storeBasket[idx].qty = Math.min(20, nextQty);
+          }
+          sendTo(player.ws, {
+            type: 'store_basket_sync',
+            action: 'updated',
+            storeBasket: player.storeBasket,
+            walletYen: player.walletYen ?? 60000
+          });
+          break;
+        }
+        case 'store_checkout': {
+          if (player.buildingId !== SaravanaStores.BUILDING_ID) return;
+          if (player.checkoutLock) return;
+          player.checkoutLock = true;
+          try {
+            const basket = player.storeBasket || [];
+            if (basket.length === 0) {
+              sendTo(player.ws, {
+                type: 'store_checkout_result',
+                ok: false,
+                reason: 'Your shopping basket is empty! Browse displays with [E] first.',
+                storeBasket: basket,
+                walletYen: player.walletYen ?? 60000
+              });
+              return;
+            }
+            const layout = BuildingInteriors.getBuildingLayout(
+              WorldData.BUILDINGS.find((b) => b.id === SaravanaStores.BUILDING_ID)
+            );
+            const curFl = player.floor || 0;
+            const validCounter = layout && layout.stations.find(
+              (s) => s.floor === curFl && (s.action === 'billing_counter' || s.action === 'rooftop_restaurant') && distance(player, s) <= 105
+            );
+            if (!validCounter) {
+              sendTo(player.ws, {
+                type: 'store_checkout_result',
+                ok: false,
+                reason: 'Stand near a Billing Counter or Rooftop Food Counter on your current floor to pay.',
+                storeBasket: basket,
+                walletYen: player.walletYen ?? 60000
+              });
+              return;
+            }
+            let total = 0;
+            let hasFood = false;
+            const purchasedItems = [];
+            for (const entry of basket) {
+              const catalogItem = SaravanaStores.PRODUCT_BY_ID.get(entry.productId);
+              if (!catalogItem) continue;
+              const q = Math.max(1, Math.min(20, entry.qty || 1));
+              total += catalogItem.price * q;
+              if (catalogItem.isRestaurant) hasFood = true;
+              purchasedItems.push({ ...catalogItem, qty: q, subtotal: catalogItem.price * q });
+            }
+            const bal = player.walletYen ?? 60000;
+            if (bal < total) {
+              sendTo(player.ws, {
+                type: 'store_checkout_result',
+                ok: false,
+                reason: `Insufficient balance: need ₹${total.toLocaleString()}, available ₹${bal.toLocaleString()}.`,
+                storeBasket: basket,
+                walletYen: bal
+              });
+              return;
+            }
+            player.walletYen = bal - total;
+            const receipt = {
+              orderId: `SS-${Date.now().toString(36).toUpperCase()}`,
+              counterLabel: validCounter.label,
+              floor: curFl,
+              items: purchasedItems,
+              total,
+              timestamp: Date.now()
+            };
+            player.storeOrders.push(receipt);
+            player.storeBasket = [];
+            player.itemBadge = hasFood ? '🍛' : '🛍️';
+            broadcast({ type: 'player_item', id: player.id, itemBadge: player.itemBadge });
+            broadcast({ type: 'player_emote', id: player.id, emote: hasFood ? 'ramen' : 'sparkle', timestamp: Date.now() });
+            sendTo(player.ws, {
+              type: 'store_checkout_result',
+              ok: true,
+              receipt,
+              storeBasket: [],
+              walletYen: player.walletYen
+            });
+            broadcast({
+              type: 'system',
+              id: 'sys_' + Date.now() + '_' + player.id,
+              text: `${hasFood ? '🍛' : '🛍️'} ${player.name} completed Saravana Stores checkout (${purchasedItems.length} item type${purchasedItems.length > 1 ? 's' : ''}, ₹${total.toLocaleString()}) at ${validCounter.label}!`,
+              timestamp: Date.now()
+            });
+          } finally {
+            player.checkoutLock = false;
+          }
+          break;
+        }
       }
     });
 
@@ -1459,7 +1740,7 @@ function createGameServer(options = {}) {
       const nx = npc.x + (dx / dist) * Math.min(step, dist);
       const ny = npc.y + (dy / dist) * Math.min(step, dist);
 
-      if (shouldNpcWaitForTraffic(npc, nx, ny, traffic)) {
+      if (!npc.buildingId && shouldNpcWaitForTraffic(npc, nx, ny, traffic)) {
         if (npc.moving) {
           npc.moving = false;
           syncedNpcs.push({

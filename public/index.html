@@ -67,6 +67,7 @@
           <option value="airport">✈️ Chennai International Airport</option>
         </select>
 
+        <button id="storeBasketBtn" class="hud-btn hidden" title="Open Saravana Stores Shopping Basket">🛍️ Basket (<span id="storeBasketCount">0</span>)</button>
         <button id="rulesToggle" class="hud-btn" title="City Rules &amp; Service Users">⚖️ Rules</button>
         <button id="themeToggle" class="hud-btn" title="Switch atmosphere">🌙 Night</button>
         <button id="soundToggle" class="hud-btn" title="Toggle UI sound">🔇 Sound</button>
@@ -87,6 +88,38 @@
       <p id="arrestDetails">Serving detention &amp; processing traffic offences...</p>
       <div id="arrestTimer" class="arrest-timer">Releasing soon...</div>
     </div>
+
+    <section id="storeModal" class="glass-panel hidden" aria-label="Saravana Stores Showroom">
+      <div class="store-modal-head">
+        <div>
+          <div class="store-modal-title" id="storeModalTitle">Saravana Stores Showroom</div>
+          <div class="store-modal-sub" id="storeModalSubtitle">Browse authentic collections &amp; add items to your basket</div>
+        </div>
+        <div style="display:flex;align-items:center;">
+          <span class="store-wallet-badge" id="storeWalletBadge">Wallet: ₹25,000</span>
+          <button id="closeStoreModal" class="icon-btn" aria-label="Close">✕</button>
+        </div>
+      </div>
+      <div class="store-modal-body">
+        <div class="store-catalog-col">
+          <div class="store-section-label" id="storeCatalogLabel">Department Collection</div>
+          <div id="storeCatalogList"></div>
+        </div>
+        <div class="store-basket-col">
+          <div class="store-section-label">Your Shopping Basket</div>
+          <div id="storeBasketList" class="store-basket-list"></div>
+          <div id="storeReceiptBox" class="store-receipt-box hidden"></div>
+          <div id="storeStatusNote" class="store-status-note hidden"></div>
+          <div class="store-checkout-box">
+            <div class="store-total-line">
+              <span>Total</span>
+              <span id="storeBasketTotal">₹0</span>
+            </div>
+            <button id="storePayBtn" class="store-pay-btn">Pay at Billing Counter</button>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <aside id="rulesDrawer" class="glass-panel hidden">
       <div class="panel-header">
@@ -271,6 +304,7 @@
   </div>
 
   <script src="/js/world-data.js"></script>
+  <script src="/js/saravana-stores.js"></script>
   <script src="/js/building-interiors.js"></script>
   <script src="/js/audio.js"></script>
   <script type="module" src="/js/pbr-materials.js"></script>

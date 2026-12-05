@@ -83,6 +83,20 @@
   const policeNoticeTitle = document.getElementById('policeNoticeTitle');
   const policeNoticeMsg = document.getElementById('policeNoticeMsg');
   const arrestModal = document.getElementById('arrestModal');
+  const storeBasketBtn = document.getElementById('storeBasketBtn');
+  const storeBasketCount = document.getElementById('storeBasketCount');
+  const storeModal = document.getElementById('storeModal');
+  const storeModalTitle = document.getElementById('storeModalTitle');
+  const storeModalSubtitle = document.getElementById('storeModalSubtitle');
+  const storeWalletBadge = document.getElementById('storeWalletBadge');
+  const closeStoreModal = document.getElementById('closeStoreModal');
+  const storeCatalogLabel = document.getElementById('storeCatalogLabel');
+  const storeCatalogList = document.getElementById('storeCatalogList');
+  const storeBasketList = document.getElementById('storeBasketList');
+  const storeReceiptBox = document.getElementById('storeReceiptBox');
+  const storeStatusNote = document.getElementById('storeStatusNote');
+  const storeBasketTotal = document.getElementById('storeBasketTotal');
+  const storePayBtn = document.getElementById('storePayBtn');
   const arrestOfficerTitle = document.getElementById('arrestOfficerTitle');
   const arrestDetails = document.getElementById('arrestDetails');
   const arrestTimerEl = document.getElementById('arrestTimer');
@@ -118,6 +132,10 @@
   const accidents = new Map(); // accidentId -> accident payload
   const doorStates = Object.create(null); // doorId -> boolean
   const chatLog = []; // stored chat entries
+  let storeBasket = [];
+  let activeStoreDeptKey = 'gf_sarees';
+  let storeCanCheckout = false;
+  let storeCheckoutBusy = false;
 
   let activeChannel = 'nearby';
   let whisperTargetId = null;
@@ -350,6 +368,9 @@
           lastTelemetry.vehicleMaxHealth = me.vehicleMaxHealth || 100;
           lastTelemetry.vehicleDamage = me.vehicleDamage || {};
         }
+        storeBasket = Array.isArray(msg.storeBasket) ? msg.storeBasket : [];
+        if (typeof msg.walletYen === 'number') lastTelemetry.walletYen = msg.walletYen;
+        syncStoreBasketHud();
 
         if (Array.isArray(msg.history)) {
           for (const entry of msg.history) {
@@ -508,6 +529,8 @@
           npc.moving = Boolean(nUpdate.moving);
           npc.aiState = nUpdate.aiState || npc.aiState;
           npc.sirensActive = Boolean(nUpdate.sirensActive);
+          if (typeof nUpdate.floor === 'number') npc.floor = nUpdate.floor;
+          if (typeof nUpdate.elevation === 'number') npc.elevation = nUpdate.elevation;
         }
         break;
       }
@@ -661,6 +684,174 @@
         refreshRulesUI();
         break;
       }
+
+      case 'store_open_panel': {
+        const nextBasket = msg.storeBasket || msg.basket;
+        if (Array.isArray(nextBasket)) storeBasket = nextBasket;
+        if (typeof msg.walletYen === 'number') lastTelemetry.walletYen = msg.walletYen;
+        if (msg.deptKey) activeStoreDeptKey = msg.deptKey;
+        storeCanCheckout = Boolean(msg.canCheckout);
+        storeCheckoutBusy = false;
+        if (storeReceiptBox) storeReceiptBox.classList.add('hidden');
+        if (storeStatusNote) storeStatusNote.classList.add('hidden');
+        window.GameAudio.playStoreChime();
+        openStoreModal();
+        break;
+      }
+
+      case 'store_basket_sync': {
+        const nextBasket = msg.storeBasket || msg.basket;
+        storeBasket = Array.isArray(nextBasket) ? nextBasket : [];
+        if (typeof msg.walletYen === 'number') lastTelemetry.walletYen = msg.walletYen;
+        syncStoreBasketHud();
+        if (storeModal && !storeModal.classList.contains('hidden')) {
+          renderStoreModal();
+        }
+        break;
+      }
+
+      case 'store_checkout_result': {
+        storeCheckoutBusy = false;
+        const nextBasket = msg.storeBasket || msg.basket;
+        if (Array.isArray(nextBasket)) storeBasket = nextBasket;
+        if (typeof msg.walletYen === 'number') lastTelemetry.walletYen = msg.walletYen;
+        syncStoreBasketHud();
+        updateTrafficHud();
+        if (msg.ok) {
+          window.GameAudio.playCashRegister();
+          if (storeStatusNote) storeStatusNote.classList.add('hidden');
+          const paidTotal = Number((msg.receipt && (msg.receipt.total ?? msg.receipt.totalYen)) || 0);
+          if (storeReceiptBox) {
+            const itemsSummary = (msg.receipt && Array.isArray(msg.receipt.items) ? msg.receipt.items : [])
+              .map((it) => `${it.name} ×${it.qty} (₹${Number(it.subtotal ?? it.lineTotal ?? 0).toLocaleString('en-IN')})`)
+              .join('<br>');
+            storeReceiptBox.innerHTML =
+              `<strong>✅ Paid ₹${paidTotal.toLocaleString('en-IN')} (${msg.receipt.orderId})</strong><br>` +
+              itemsSummary +
+              `<br><em>Remaining Wallet: ₹${Number(msg.walletYen || 0).toLocaleString('en-IN')}</em>`;
+            storeReceiptBox.classList.remove('hidden');
+          }
+          showRuleToast(`🧾 Receipt ${msg.receipt.orderId}: Paid ₹${paidTotal.toLocaleString('en-IN')}`, 'reward');
+        } else {
+          window.GameAudio.playVending();
+          if (storeStatusNote) {
+            storeStatusNote.textContent = msg.reason || 'Could not process billing payment.';
+            storeStatusNote.classList.remove('hidden');
+          }
+        }
+        if (storeModal && !storeModal.classList.contains('hidden')) {
+          renderStoreModal();
+        }
+        break;
+      }
+    }
+  }
+
+  function syncStoreBasketHud() {
+    const count = storeBasket.reduce((sum, it) => sum + Number(it.qty || 1), 0);
+    if (storeBasketCount) storeBasketCount.textContent = String(count);
+    if (storeWalletBadge) {
+      storeWalletBadge.textContent = `Wallet: ₹${Number(lastTelemetry.walletYen || 0).toLocaleString('en-IN')}`;
+    }
+  }
+
+  function openStoreModal() {
+    if (!storeModal) return;
+    renderStoreModal();
+    storeModal.classList.remove('hidden');
+    walkTarget = null;
+  }
+
+  function renderStoreModal() {
+    syncStoreBasketHud();
+    const SS = window.SaravanaStores;
+    if (!SS || !storeCatalogList || !storeBasketList) return;
+    const me = players.get(selfId);
+    const curFloor = me ? (me.floor || 0) : 0;
+
+    let dept = SS.DEPARTMENTS[activeStoreDeptKey];
+    if (!dept) {
+      dept = Object.values(SS.DEPARTMENTS).find((d) => d.floor === curFloor) || SS.DEPARTMENTS.gf_sarees;
+    }
+    if (storeModalTitle) {
+      storeModalTitle.textContent = storeCanCheckout
+        ? 'Saravana Stores • Billing & Checkout Counter'
+        : dept.title;
+    }
+    if (storeModalSubtitle) {
+      storeModalSubtitle.textContent = storeCanCheckout
+        ? 'Review your basket items and pay safely with your ₹ wallet'
+        : dept.subtitle;
+    }
+    if (storeCatalogLabel) storeCatalogLabel.textContent = dept.title;
+
+    storeCatalogList.innerHTML = '';
+    for (const item of dept.items) {
+      const card = document.createElement('div');
+      card.className = 'store-item-card';
+      const info = document.createElement('div');
+      info.innerHTML = `<div class="store-item-name">${item.icon} ${item.name}</div><div class="store-item-desc">${item.desc}</div>`;
+      const right = document.createElement('div');
+      right.style.cssText = 'display:flex;flex-direction:column;align-items:flex-end;gap:5px;';
+      const priceEl = document.createElement('div');
+      priceEl.className = 'store-item-price';
+      priceEl.textContent = `₹${item.price.toLocaleString('en-IN')}`;
+      const addBtn = document.createElement('button');
+      addBtn.className = 'mini-btn primary';
+      addBtn.textContent = dept.isRestaurant ? '+ Order Dish' : '+ Add Basket';
+      addBtn.addEventListener('click', () => {
+        window.GameAudio.playBasketAdd();
+        sendPacket({ type: 'store_basket_add', productId: item.id, qty: 1 });
+      });
+      right.append(priceEl, addBtn);
+      card.append(info, right);
+      storeCatalogList.appendChild(card);
+    }
+
+    storeBasketList.innerHTML = '';
+    let total = 0;
+    if (storeBasket.length === 0) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'color:#94a3b8;font-size:12px;padding:8px 0;';
+      empty.textContent = 'Your shopping basket is empty. Add items from any showroom department.';
+      storeBasketList.appendChild(empty);
+    } else {
+      for (const entry of storeBasket) {
+        const pId = entry.productId || entry.itemId;
+        const lineTotal = Number(entry.price || 0) * Number(entry.qty || 1);
+        total += lineTotal;
+        const row = document.createElement('div');
+        row.className = 'store-basket-row';
+        const left = document.createElement('div');
+        left.innerHTML = `<strong>${entry.name}</strong><div style="color:#94a3b8;font-size:11px;">₹${Number(entry.price || 0).toLocaleString('en-IN')} × ${entry.qty} = ₹${lineTotal.toLocaleString('en-IN')}</div>`;
+        const ctrls = document.createElement('div');
+        ctrls.className = 'store-qty-ctrl';
+        const minus = document.createElement('button');
+        minus.className = 'store-qty-btn';
+        minus.textContent = '−';
+        minus.addEventListener('click', () => sendPacket({ type: 'store_basket_update', productId: pId, qty: Number(entry.qty || 1) - 1 }));
+        const qtySpan = document.createElement('span');
+        qtySpan.textContent = String(entry.qty);
+        const plus = document.createElement('button');
+        plus.className = 'store-qty-btn';
+        plus.textContent = '+';
+        plus.addEventListener('click', () => sendPacket({ type: 'store_basket_update', productId: pId, qty: Number(entry.qty || 1) + 1 }));
+        ctrls.append(minus, qtySpan, plus);
+        row.append(left, ctrls);
+        storeBasketList.appendChild(row);
+      }
+    }
+
+    if (storeBasketTotal) storeBasketTotal.textContent = `₹${total.toLocaleString('en-IN')}`;
+    if (storePayBtn) {
+      storePayBtn.disabled = storeCheckoutBusy || storeBasket.length === 0 || !storeCanCheckout;
+      storePayBtn.textContent = storeCheckoutBusy
+        ? 'Processing Bill...'
+        : storeBasket.length === 0
+        ? 'Basket Empty'
+        : !storeCanCheckout
+        ? 'Walk to 💳 Billing Counter to Pay'
+        : `Pay ₹${total.toLocaleString('en-IN')}`;
     }
   }
 
@@ -983,6 +1174,20 @@
             };
           }
         }
+        for (const [, npc] of npcs) {
+          if (npc.buildingId !== me.buildingId || (npc.floor || 0) !== curFl) continue;
+          const d = Math.hypot(me.x - npc.x, me.y - npc.y);
+          if (d < bestDist) {
+            bestDist = d;
+            best = {
+              id: npc.id,
+              x: npc.x,
+              y: npc.y,
+              elevation: npc.elevation ?? BI.getFloorElevation(layout, curFl),
+              label: `${npc.role}: ${npc.name}`
+            };
+          }
+        }
         return best;
       }
     }
@@ -1010,6 +1215,7 @@
       }
     }
     for (const [, npc] of npcs) {
+      if (npc.buildingId) continue;
       const d = Math.hypot(me.x - npc.x, me.y - npc.y);
       if (d < bestDist) {
         bestDist = d;
@@ -1200,6 +1406,43 @@
     });
   }
 
+  if (storeBasketBtn) {
+    storeBasketBtn.addEventListener('click', () => {
+      const me = players.get(selfId);
+      const BI = window.BuildingInteriors;
+      let nearBilling = false;
+      if (me && me.buildingId === 'dept_bldg' && BI) {
+        const b = BUILDINGS.find((bld) => bld.id === 'dept_bldg');
+        const layout = b ? BI.getBuildingLayout(b) : null;
+        if (layout) {
+          nearBilling = layout.stations.some((st) => (st.action === 'billing_counter' || st.action === 'rooftop_restaurant') && st.floor === (me.floor || 0) && Math.hypot(me.x - st.x, me.y - st.y) <= 95);
+        }
+      }
+      storeCanCheckout = nearBilling;
+      storeCheckoutBusy = false;
+      if (storeModal && !storeModal.classList.contains('hidden')) {
+        storeModal.classList.add('hidden');
+      } else {
+        openStoreModal();
+      }
+    });
+  }
+
+  if (closeStoreModal) {
+    closeStoreModal.addEventListener('click', () => {
+      if (storeModal) storeModal.classList.add('hidden');
+    });
+  }
+
+  if (storePayBtn) {
+    storePayBtn.addEventListener('click', () => {
+      if (storeCheckoutBusy || storeBasket.length === 0 || !storeCanCheckout) return;
+      storeCheckoutBusy = true;
+      renderStoreModal();
+      sendPacket({ type: 'store_checkout' });
+    });
+  }
+
   landmarkSelect.addEventListener('change', () => {
     const district = landmarkSelect.value;
     const dest = LANDMARK_COORDS[district];
@@ -1234,6 +1477,7 @@
       citizensDrawer.classList.add('hidden');
       rulesDrawer.classList.add('hidden');
       playerCard.classList.add('hidden');
+      if (storeModal) storeModal.classList.add('hidden');
       return;
     }
 
@@ -1304,9 +1548,12 @@
     const clickY = e.clientY - rect.top;
 
     // Check if clicked another player's 3D projected hitbox
+    const me = players.get(selfId);
     for (const [id, p] of players) {
       if (id === selfId) continue;
-      const gY = getGroundHeight(p.x, p.y);
+      if ((p.buildingId || null) !== (me ? me.buildingId || null : null)) continue;
+      if (p.buildingId && (p.floor || 0) !== (me ? me.floor || 0 : 0)) continue;
+      const gY = p.buildingId ? (p.elevation ?? 2.6) : getGroundHeight(p.x, p.y);
       const pFeet = gl3d.project(p.x, gY, p.y);
       const pHead = gl3d.project(p.x, gY + 44, p.y);
       if (!pHead.visible) continue;
@@ -1321,9 +1568,10 @@
     }
 
     // Check if clicked an NPC or City Service User in 3D
-    const me = players.get(selfId);
     for (const [, npc] of npcs) {
-      const gY = getGroundHeight(npc.x, npc.y);
+      if ((npc.buildingId || null) !== (me ? me.buildingId || null : null)) continue;
+      if (npc.buildingId && (npc.floor || 0) !== (me ? me.floor || 0 : 0)) continue;
+      const gY = npc.buildingId ? (npc.elevation ?? 2.6) : getGroundHeight(npc.x, npc.y);
       const pFeet = gl3d.project(npc.x, gY, npc.y);
       const pHead = gl3d.project(npc.x, gY + 44, npc.y);
       if (!pHead.visible) continue;
@@ -1335,7 +1583,7 @@
         if (me && Math.hypot(me.x - npc.x, me.y - npc.y) <= 105) {
           sendPacket({ type: 'interact', targetId: npc.id });
         } else {
-          walkTarget = resolveCollisions(npc.x + 28, npc.y + 24);
+          walkTarget = me && me.buildingId ? { x: npc.x, y: npc.y } : resolveCollisions(npc.x + 28, npc.y + 24);
         }
         return;
       }
@@ -1614,6 +1862,12 @@
       zoneJpEl.textContent = zone.jp;
       zoneEnEl.textContent = zone.name;
     }
+    const inSaravana = me.buildingId === 'dept_bldg';
+    if (storeBasketBtn) storeBasketBtn.classList.toggle('hidden', !inSaravana);
+    if (!inSaravana && storeModal && !storeModal.classList.contains('hidden')) {
+      storeModal.classList.add('hidden');
+    }
+    window.GameAudio.syncStoreAmbience(me.buildingId || null, me.floor || 0);
     updateCivicHud();
   }
 
@@ -1694,11 +1948,14 @@
     };
 
     for (const [id, npc] of npcs) {
+      if (!isPlayerVisibleToMe(npc)) continue;
       activeIds.add(id);
       const distToCam = Math.hypot(npc.x - camTargetX, npc.y - camTargetZ);
+      const npcGroundY = npc.buildingId ? (npc.elevation ?? 2.6) : undefined;
       drawCharacter(gl3d, npc, timeSec, false, false, {
         dt,
         distToCam,
+        groundY: npcGroundY,
         activeEmote: activeEmotes.get(id)
       });
     }
@@ -1733,8 +1990,8 @@
 
       const overlayItems = [];
       for (const [, npc] of npcs) {
-        if (!inView(npc.x, npc.y, 750, 680)) continue;
-        const gY = getGroundHeight(npc.x, npc.y);
+        if (!inView(npc.x, npc.y, 750, 680) || !isPlayerVisibleToMe(npc)) continue;
+        const gY = npc.buildingId ? (npc.elevation ?? 2.6) : getGroundHeight(npc.x, npc.y);
         const projFeet = gl3d.project(npc.x, gY, npc.y);
         const projHead = gl3d.project(npc.x, gY + 46, npc.y);
         overlayItems.push({ entity: npc, isSelf: false, projFeet, projHead });
@@ -1902,6 +2159,25 @@
         minimapCtx.font = 'bold 10px sans-serif';
         minimapCtx.fillText(`${BI.getFloorLabel(layout, curFl)}`, 6, 12);
 
+        if (b.id === 'dept_bldg') {
+          for (const st of layout.stations) {
+            if (st.floor !== curFl) continue;
+            minimapCtx.fillStyle = st.action === 'billing_counter'
+              ? '#fbbf24'
+              : st.action === 'browse_dept'
+              ? '#38bdf8'
+              : '#10b981';
+            minimapCtx.fillRect(px(st.x) - 2, py(st.y) - 2, 4, 4);
+          }
+          for (const [, npc] of npcs) {
+            if (npc.buildingId !== b.id || (npc.floor || 0) !== curFl) continue;
+            minimapCtx.fillStyle = npc.id.startsWith('saravana_cust_') ? '#cbd5e1' : '#f59e0b';
+            minimapCtx.beginPath();
+            minimapCtx.arc(px(npc.x), py(npc.y), 2.3, 0, Math.PI * 2);
+            minimapCtx.fill();
+          }
+        }
+
         for (const [id, p] of players) {
           if (p.buildingId !== me.buildingId || (p.floor || 0) !== curFl) continue;
           minimapCtx.fillStyle = id === selfId ? '#f472b6' : '#38bdf8';
@@ -1929,6 +2205,7 @@
 
     // NPCs
     for (const [, npc] of npcs) {
+      if (npc.buildingId) continue;
       if (npc.sirensActive) {
         minimapCtx.fillStyle = Math.floor(nowMs / 220) % 2 === 0 ? '#ef4444' : '#3b82f6';
         minimapCtx.fillRect(npc.x * sx - 2, npc.y * sy - 2, 4, 4);

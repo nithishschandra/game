@@ -1555,9 +1555,12 @@ class CitySceneController {
           const cz = b.y + b.h * 0.5;
 
           const isStation = b.type === 'station';
+          const isSaravana = b.id === 'dept_bldg';
           const isWarmWood = ['izakaya', 'machiya', 'bookstore', 'shrine', 'hotel', 'stall', 'market', 'vegetable'].includes(b.type);
           const floorColor = fl >= layout.interiorFloors
-            ? 0x475569
+            ? (isSaravana ? 0x64748b : 0x475569)
+            : isSaravana
+            ? 0xf5efe6
             : isStation
             ? 0xdbe2ea
             : b.type === 'machiya'
@@ -1565,10 +1568,24 @@ class CitySceneController {
             : isWarmWood
             ? 0x6b4423
             : 0x334155;
-          const floorMat = new THREE.MeshStandardMaterial({ color: floorColor, roughness: isStation ? 0.38 : 0.68, metalness: isStation ? 0.14 : 0.08 });
-          const wallMat = new THREE.MeshStandardMaterial({ color: isStation ? 0x7f1d1d : isWarmWood ? 0x3b261d : 0x1e293b, roughness: 0.72 });
-          const partWallMat = new THREE.MeshStandardMaterial({ color: isStation ? 0xf5e6c8 : isWarmWood ? 0x5c3d2e : 0x334155, roughness: 0.68 });
-          const trimMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(isStation ? '#fbbf24' : (b.accent || '#38bdf8')), emissive: new THREE.Color(isStation ? '#d97706' : (b.accent || '#38bdf8')), emissiveIntensity: 0.35 });
+          const floorMat = new THREE.MeshStandardMaterial({
+            color: floorColor,
+            roughness: isSaravana ? 0.18 : isStation ? 0.38 : 0.68,
+            metalness: isSaravana ? 0.14 : isStation ? 0.14 : 0.08
+          });
+          const wallMat = new THREE.MeshStandardMaterial({
+            color: isSaravana ? 0x4c1030 : isStation ? 0x7f1d1d : isWarmWood ? 0x3b261d : 0x1e293b,
+            roughness: 0.65
+          });
+          const partWallMat = new THREE.MeshStandardMaterial({
+            color: isSaravana ? 0xfdf4e7 : isStation ? 0xf5e6c8 : isWarmWood ? 0x5c3d2e : 0x334155,
+            roughness: 0.62
+          });
+          const trimMat = new THREE.MeshStandardMaterial({
+            color: new THREE.Color(isSaravana || isStation ? '#fbbf24' : (b.accent || '#38bdf8')),
+            emissive: new THREE.Color(isSaravana || isStation ? '#f59e0b' : (b.accent || '#38bdf8')),
+            emissiveIntensity: isSaravana ? 0.5 : 0.35
+          });
           const railMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.86, roughness: 0.22 });
           const treadMat = new THREE.MeshStandardMaterial({ color: isWarmWood ? 0x92400e : 0x64748b, roughness: 0.6 });
           const treadGlowMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, emissive: 0xfbbf24, emissiveIntensity: 0.5 });
@@ -1776,6 +1793,14 @@ class CitySceneController {
               const boiler = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.8, 7, 12), trimMat);
               boiler.position.set(st.x + 8, sy + 15.5, st.y - 13);
               g.add(boiler);
+            } else if (isSaravana) {
+              // Custom high-detail fixtures rendered by buildSaravanaStoresInteriorDetails
+              if (st.action === 'collect_keycard') {
+                // Ground Floor Customer Service & Staff Badge Desk
+                this.addBox(g, st.x, sy + 5.8, st.y - 14, 30, 11.6, 10, wallMat, true, true);
+                this.addBox(g, st.x, sy + 12.0, st.y - 14, 32, 1.2, 11.2, trimMat, false, true);
+                this.addBox(g, st.x, sy + 16.0, st.y - 14, 10, 6.2, 1.0, cabScreen, false, false);
+              }
             } else {
               // Counter bar / reception desk
               this.addBox(g, st.x, sy + 6, st.y - 13, 22, 11, 9, furWood, true, true);
@@ -1785,6 +1810,9 @@ class CitySceneController {
 
           if (isStation) {
             this.buildStationInteriorDetails(g, b, layout, fl, flH, partH, wallMat, partWallMat, railMat, trimMat);
+          }
+          if (isSaravana) {
+            this.buildSaravanaStoresInteriorDetails(g, b, layout, fl, flH, partH, wallMat, partWallMat, railMat, trimMat);
           }
 
           dyn.add(g);
@@ -2549,6 +2577,268 @@ class CitySceneController {
     this.airportPlane = buildJetAirliner();
     this.airportPlane.position.set(1500, 1, 5555);
     this.engine.dynamicWorldRoot.add(this.airportPlane);
+  }
+
+  buildSaravanaStoresInteriorDetails(g, b, layout, fl, flH, partH, wallMat, partWallMat, railMat, trimMat) {
+    const bx = b.x;
+    const by = b.y;
+    const midX = bx + b.w * 0.5;
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.42, metalness: 0.85, roughness: 0.22 });
+    const roseWoodMat = new THREE.MeshStandardMaterial({ color: 0x5c2418, roughness: 0.52, metalness: 0.08 });
+    const darkWalnutMat = new THREE.MeshStandardMaterial({ color: 0x3b1812, roughness: 0.58 });
+    const marbleAccentMat = new THREE.MeshStandardMaterial({ color: 0xfdf7ee, roughness: 0.14, metalness: 0.12 });
+    const glassShowcaseMat = new THREE.MeshPhysicalMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.44, roughness: 0.06, clearcoat: 1.0 });
+    const mirrorMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.96, roughness: 0.08 });
+    const ledWarmMat = new THREE.MeshStandardMaterial({ color: 0xfef9c3, emissive: 0xfde047, emissiveIntensity: 1.3 });
+    const ledCoolMat = new THREE.MeshStandardMaterial({ color: 0xe0f2fe, emissive: 0x38bdf8, emissiveIntensity: 1.0 });
+    const posScreenMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.9 });
+    const carpetRedMat = new THREE.MeshStandardMaterial({ color: 0x881337, roughness: 0.86 });
+    const carpetTealMat = new THREE.MeshStandardMaterial({ color: 0x115e59, roughness: 0.85 });
+    const fabricSwatches = [0xdc2626, 0x059669, 0x2563eb, 0xd97706, 0x9333ea, 0xdb2777, 0x0d9488, 0xea580c]
+      .map((hex) => new THREE.MeshStandardMaterial({ color: hex, roughness: 0.62 }));
+    const mannequinSkinMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.48 });
+
+    const addOverheadSign = (fx, fy, fz, jp, label, accent = '#fbbf24', width = 66) => {
+      const signTex = makeSignTexture(this.engine, { jp, label, accent });
+      const signMat = new THREE.MeshStandardMaterial({ map: signTex, emissive: new THREE.Color('#ffffff'), emissiveMap: signTex, emissiveIntensity: 0.72, roughness: 0.35 });
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(width, 9.5), signMat);
+      face.position.set(fx, fy + 25.5, fz);
+      g.add(face);
+      this.addBox(g, fx, fy + 25.5, fz - 0.8, width + 3, 10.6, 1.2, darkWalnutMat, false, false);
+    };
+
+    const addBillingCounter = (fx, fy, fz) => {
+      this.addBox(g, fx, fy + 5.8, fz, 34, 11.6, 11, roseWoodMat, true, true);
+      this.addBox(g, fx, fy + 11.9, fz, 36, 1.0, 12.2, marbleAccentMat, false, true);
+      this.addBox(g, fx, fy + 3.2, fz + 5.7, 30, 1.2, 0.8, goldMat, false, false);
+      for (const ox of [-9, 9]) {
+        this.addBox(g, fx + ox, fy + 15.2, fz, 7.5, 5.2, 1.4, darkWalnutMat, false, false);
+        this.addBox(g, fx + ox, fy + 15.3, fz + 0.8, 6.2, 4.0, 0.4, posScreenMat, false, false);
+      }
+      this.addBox(g, fx, fy + 13.8, fz - 1, 5.5, 3.2, 4.0, fabricSwatches[5], false, false);
+    };
+
+    const addMannequin = (fx, fy, fz, dressIdx, crown = false) => {
+      this.addBox(g, fx, fy + 1.4, fz, 8, 2.8, 8, marbleAccentMat, true, true);
+      this.addBox(g, fx, fy + 1.4, fz, 8.4, 0.8, 8.4, goldMat, false, false);
+      const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.7, 8, 8), railMat);
+      stand.position.set(fx, fy + 6.8, fz);
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.35, 8.2, 10), fabricSwatches[dressIdx % fabricSwatches.length]);
+      torso.position.set(fx, fy + 13.8, fz);
+      const skirt = new THREE.Mesh(new THREE.ConeGeometry(2.8, 7.5, 10), fabricSwatches[(dressIdx + 2) % fabricSwatches.length]);
+      skirt.position.set(fx, fy + 8.5, fz);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(1.4, 10, 10), mannequinSkinMat);
+      head.position.set(fx, fy + 19.8, fz);
+      g.add(stand, torso, skirt, head);
+      if (crown) {
+        const ti = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.5, 1.2, 8), goldMat);
+        ti.position.set(fx, fy + 21.4, fz);
+        g.add(ti);
+      }
+    };
+
+    // Ceiling cove LED runners on enclosed retail floors (0..3)
+    for (let f = 0; f <= Math.min(3, fl); f++) {
+      const fy = layout.baseY + f * flH;
+      for (const lz of [by + 58, by + 114, by + 168]) {
+        this.addBox(g, midX, fy + flH - 1.4, lz, b.w - 92, 0.7, 2.6, ledWarmMat, false, false);
+      }
+      // Subtle floor terrazzo border inlays keeping central walking aisles clear
+      this.addBox(g, midX, fy + 0.14, by + b.h * 0.5, 44, 0.12, b.h - 32, f === 1 ? carpetRedMat : f === 2 ? carpetTealMat : marbleAccentMat, false, true);
+    }
+
+    // ---- 0F GROUND FLOOR: ENTRANCE, SECURITY, BASKETS, SAREES, FABRICS, STOCKROOM, BILLING ----
+    if (fl >= 0) {
+      const fy = layout.baseY;
+      // Glass double-leaf main entry showcase & brass canopy trim inside door
+      this.addBox(g, layout.door.x - 16, fy + 11, by + b.h - 4, 2.0, 22, 3.0, goldMat, false, false);
+      this.addBox(g, layout.door.x + 16, fy + 11, by + b.h - 4, 2.0, 22, 3.0, goldMat, false, false);
+      // Carpet welcome runner leading in from entrance
+      this.addBox(g, layout.door.x, fy + 0.25, by + 164, 34, 0.18, 56, carpetRedMat, false, true);
+
+      // Shopping Basket Collection Rack (bx + 136, by + 164)
+      this.addBox(g, bx + 136, fy + 5.2, by + 164, 22, 10.4, 10, railMat, true, true);
+      for (let i = 0; i < 4; i++) {
+        this.addBox(g, bx + 130 + (i % 2) * 10, fy + 11 + Math.floor(i / 2) * 2.2, by + 164, 8, 2.2, 6, fabricSwatches[i + 4], false, false);
+      }
+
+      // Security Metal-Detector Arch & Bag Scanner Table (bx + 213, by + 164)
+      this.addBox(g, bx + 206, fy + 11, by + 164, 2.0, 22, 8, railMat, true, true);
+      this.addBox(g, bx + 220, fy + 11, by + 164, 2.0, 22, 8, railMat, true, true);
+      this.addBox(g, bx + 213, fy + 22, by + 164, 16, 2.6, 8, ledCoolMat, false, false);
+
+      // Saree Display Counters (bx + 112, by + 30) & Fabric Bolt Shelves (bx + 190, by + 30)
+      this.addBox(g, bx + 112, fy + 5.5, by + 30, 32, 11, 11, roseWoodMat, true, true);
+      this.addBox(g, bx + 112, fy + 11.4, by + 30, 34, 1.0, 12, goldMat, false, true);
+      for (let i = 0; i < 5; i++) {
+        this.addBox(g, bx + 100 + i * 6, fy + 12.6, by + 30, 4.8, 1.8, 7.5, fabricSwatches[i], false, true);
+      }
+      this.addBox(g, bx + 190, fy + 11, by + 28, 32, 22, 10, darkWalnutMat, true, true);
+      for (let r = 0; r < 2; r++) {
+        for (let c = 0; c < 4; c++) {
+          this.addBox(g, bx + 179 + c * 7.2, fy + 7.5 + r * 7.5, by + 31.5, 5.4, 4.8, 4.0, fabricSwatches[(r * 4 + c) % fabricSwatches.length], false, false);
+        }
+      }
+
+      // Staff-Only Storage Crates (bx + 266, by + 30)
+      this.addBox(g, bx + 258, fy + 5.5, by + 30, 12, 11, 10, partWallMat, true, true);
+      this.addBox(g, bx + 273, fy + 8.0, by + 30, 12, 16, 10, roseWoodMat, true, true);
+
+      // Ground Floor Billing Counter (bx + 266, by + 114)
+      addBillingCounter(bx + 266, fy, by + 114);
+      addOverheadSign(bx + 150, fy, by + 88, 'வருக வருக • GROUND FLOOR', 'MAIN TEXTILE & SAREE SHOWROOM', '#fbbf24', 76);
+      addOverheadSign(bx + 266, fy, by + 108, 'பில் கவுண்டர்', 'BILLING & CASHIER', '#f472b6', 50);
+    }
+
+    // ---- 1F FIRST FLOOR: KANCHIPURAM SILK SAREES, BRIDAL JEWELLERY & COSMETICS ----
+    if (fl >= 1) {
+      const fy = layout.baseY + flH;
+      // Three silk showcase & bridal podium counters + temple jewellery glass display cases
+      for (const [idx, sx] of [[0, bx + 92], [1, bx + 152]]) {
+        this.addBox(g, sx, fy + 5.5, by + 30, 30, 11, 11, roseWoodMat, true, true);
+        this.addBox(g, sx, fy + 11.4, by + 30, 32, 1.0, 12, goldMat, false, true);
+        for (let i = 0; i < 4; i++) {
+          this.addBox(g, sx - 10 + i * 6.6, fy + 12.6, by + 30, 5.0, 2.0, 7.0, fabricSwatches[(idx * 3 + i) % fabricSwatches.length], false, true);
+        }
+      }
+      addMannequin(bx + 122, fy, by + 34, 0, true);
+      addMannequin(bx + 180, fy, by + 34, 5, true);
+
+      // Illuminated Glass Jewellery Showcase (bx + 210, by + 30) & Cosmetics Counter (bx + 258, by + 116)
+      this.addBox(g, bx + 210, fy + 5.0, by + 30, 30, 10, 11, darkWalnutMat, true, true);
+      this.addBox(g, bx + 210, fy + 13.0, by + 30, 29, 6.0, 10, glassShowcaseMat, false, true);
+      for (let gIdx = -1; gIdx <= 1; gIdx++) {
+        this.addBox(g, bx + 210 + gIdx * 8, fy + 11.0, by + 30, 4.2, 2.2, 4.2, goldMat, false, false);
+      }
+      this.addBox(g, bx + 258, fy + 5.2, by + 116, 28, 10.4, 11, marbleAccentMat, true, true);
+      this.addBox(g, bx + 258, fy + 12.6, by + 116, 26, 4.4, 9.5, glassShowcaseMat, false, false);
+
+      // 1F Silk Billing Counter (bx + 186, by + 146)
+      addBillingCounter(bx + 186, fy, by + 146);
+      addOverheadSign(bx + 122, fy, by + 16, 'காஞ்சிபுரம் பட்டுப் புடவைகள்', 'KANCHIPURAM & BRIDAL SILKS', '#fbbf24', 66);
+      addOverheadSign(bx + 228, fy, by + 16, 'நகை & அழகுசாதனப் பிரிவு', 'TEMPLE JEWELLERY & COSMETICS', '#38bdf8', 68);
+    }
+
+    // ---- 2F SECOND FLOOR: MEN'S / WOMEN'S / KIDS APPAREL, FOOTWEAR & CHANGING MIRRORS ----
+    if (fl >= 2) {
+      const fy = layout.baseY + 2 * flH;
+      const racks = [
+        [bx + 88, 2],
+        [bx + 150, 5],
+        [bx + 212, 3],
+        [bx + 266, 6]
+      ];
+      for (const [rx, cStart] of racks) {
+        this.addBox(g, rx, fy + 4.8, by + 32, 30, 9.6, 11, darkWalnutMat, true, true);
+        this.addBox(g, rx - 13, fy + 13, by + 32, 1.4, 15, 1.4, railMat, false, false);
+        this.addBox(g, rx + 13, fy + 13, by + 32, 1.4, 15, 1.4, railMat, false, false);
+        this.addBox(g, rx, fy + 20, by + 32, 27, 1.2, 1.4, railMat, false, false);
+        for (let i = 0; i < 5; i++) {
+          this.addBox(g, rx - 9 + i * 4.5, fy + 15.2, by + 32, 2.2, 7.6, 5.2, fabricSwatches[(cStart + i) % fabricSwatches.length], false, true);
+        }
+      }
+      addMannequin(bx + 118, fy, by + 36, 2, false);
+      addMannequin(bx + 182, fy, by + 36, 6, false);
+
+      // Changing Room Stalls & Reflective Chrome Trial Mirrors (bx + 102, by + 144)
+      for (const mx of [bx + 88, bx + 102, bx + 116]) {
+        this.addBox(g, mx, fy + 11, by + 138, 1.6, 22, 12, roseWoodMat, true, true);
+      }
+      this.addBox(g, bx + 102, fy + 11, by + 133, 30, 22, 2.0, darkWalnutMat, true, true);
+      this.addBox(g, bx + 95, fy + 12, by + 144, 7.5, 16, 0.8, mirrorMat, false, false);
+      this.addBox(g, bx + 109, fy + 12, by + 144, 7.5, 16, 0.8, mirrorMat, false, false);
+
+      addBillingCounter(bx + 246, fy, by + 140);
+      addOverheadSign(bx + 120, fy, by + 16, 'ஆண்கள் & பெண்கள் ஆடையகம்', "MEN'S & WOMEN'S FASHION", '#f472b6', 68);
+      addOverheadSign(bx + 240, fy, by + 16, 'குழந்தைகள் & காலணிகள்', 'KIDS • FOOTWEAR • HANDBAGS', '#34d399', 68);
+    }
+
+    // ---- 3F THIRD FLOOR: KITCHEN APPLIANCES, DECOR, SMART TVS & FURNITURE ----
+    if (fl >= 3) {
+      const fy = layout.baseY + 3 * flH;
+      // Kitchen Appliances & Cookware Counter (bx + 92, by + 32)
+      this.addBox(g, bx + 92, fy + 5.5, by + 32, 30, 11, 10, marbleAccentMat, true, true);
+      for (const kx of [-8, 0, 8]) {
+        const pot = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.4, 4.4, 12), railMat);
+        pot.position.set(bx + 92 + kx, fy + 13.4, by + 32);
+        g.add(pot);
+      }
+      // Home Decor & Brass Lamps (bx + 154, by + 32)
+      this.addBox(g, bx + 154, fy + 5.5, by + 32, 30, 11, 10, roseWoodMat, true, true);
+      for (const dx of [-8, 0, 8]) {
+        const shade = new THREE.Mesh(new THREE.ConeGeometry(3.0, 4.2, 10), ledWarmMat);
+        shade.position.set(bx + 154 + dx, fy + 15.6, by + 32);
+        const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 1.3, 3.6, 8), goldMat);
+        lampBase.position.set(bx + 154 + dx, fy + 12.4, by + 32);
+        g.add(shade, lampBase);
+      }
+      // Smart TVs & Electronics Wall (bx + 216, by + 32)
+      this.addBox(g, bx + 216, fy + 5.5, by + 32, 32, 11, 10, darkWalnutMat, true, true);
+      for (const tx of [-9, 9]) {
+        this.addBox(g, bx + 216 + tx, fy + 17.5, by + 29, 13, 8.2, 1.2, darkWalnutMat, false, false);
+        this.addBox(g, bx + 216 + tx, fy + 17.5, by + 29.8, 11.4, 6.8, 0.5, posScreenMat, false, false);
+      }
+      // Furniture & Bedding Podium (bx + 266, by + 32)
+      this.addBox(g, bx + 266, fy + 4.0, by + 32, 30, 8, 12, marbleAccentMat, true, true);
+      this.addBox(g, bx + 266, fy + 8.8, by + 32, 24, 2.2, 9.5, fabricSwatches[6], false, true);
+      this.addBox(g, bx + 258, fy + 10.6, by + 32, 4.5, 1.8, 7.5, fabricSwatches[7], false, false);
+
+      addBillingCounter(bx + 246, fy, by + 140);
+      addOverheadSign(bx + 122, fy, by + 16, 'சமையல் & வீட்டு அலங்காரம்', 'KITCHENWARE & HOME DECOR', '#fbbf24', 66);
+      addOverheadSign(bx + 240, fy, by + 16, 'மின்னணு & பர்னிச்சர்', 'ELECTRONICS & FURNITURE', '#38bdf8', 66);
+    }
+
+    // ---- 4F ROOFTOP: SARAVANA TERRACE TIFFIN & RESTAURANT LOUNGE ----
+    if (fl >= 4) {
+      const fy = layout.baseY + 4 * flH;
+      // Rooftop South Indian Tiffin & Biryani Kitchen Counter (bx + 116, by + 32)
+      this.addBox(g, bx + 116, fy + 5.8, by + 32, 46, 11.6, 11, roseWoodMat, true, true);
+      this.addBox(g, bx + 116, fy + 12.0, by + 32, 48, 1.0, 12.2, railMat, false, true);
+      this.addBox(g, bx + 116, fy + 22, by + 27, 46, 8, 2, darkWalnutMat, false, false);
+      for (const px of [-14, -4, 6, 15]) {
+        const vessel = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.7, 4.2, 12), px === 15 ? goldMat : railMat);
+        vessel.position.set(bx + 116 + px, fy + 14.5, by + 32);
+        g.add(vessel);
+      }
+
+      // Three Terrace Dining Tables + Overhead Warm String Pergolas (aligned to dining colliders)
+      const leafMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.5 });
+      const potMat = new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.72 });
+      const foilageMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.65 });
+      for (const tx of [bx + 106, bx + 178, bx + 248]) {
+        this.addBox(g, tx, fy + 4.8, by + 108, 18, 9.6, 12, roseWoodMat, true, true);
+        this.addBox(g, tx, fy + 9.9, by + 108, 19.5, 0.8, 13.5, marbleAccentMat, false, true);
+        // Banana leaf meals + brass water tumblers
+        this.addBox(g, tx - 4.5, fy + 10.5, by + 108, 5.2, 0.3, 3.6, leafMat, false, false);
+        this.addBox(g, tx + 4.5, fy + 10.5, by + 108, 5.2, 0.3, 3.6, leafMat, false, false);
+        const centerLantern = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 2.8, 8), ledWarmMat);
+        centerLantern.position.set(tx, fy + 11.7, by + 108);
+        g.add(centerLantern);
+      }
+
+      // Decorative Terrace String-Light Pergola Beams & Potted Planters
+      for (const px of [bx + 92, bx + 262]) {
+        this.addBox(g, px, fy + 14, by + 94, 1.8, 28, 1.8, darkWalnutMat, false, false);
+        this.addBox(g, px, fy + 14, by + 136, 1.8, 28, 1.8, darkWalnutMat, false, false);
+      }
+      this.addBox(g, midX, fy + 27.5, by + 94, 174, 1.6, 2.0, darkWalnutMat, false, false);
+      this.addBox(g, midX, fy + 27.5, by + 136, 174, 1.6, 2.0, darkWalnutMat, false, false);
+      for (let bxGlow = bx + 104; bxGlow <= bx + 250; bxGlow += 24) {
+        const bulb1 = new THREE.Mesh(new THREE.SphereGeometry(1.2, 8, 8), ledWarmMat);
+        bulb1.position.set(bxGlow, fy + 26.2, by + 94);
+        const bulb2 = new THREE.Mesh(new THREE.SphereGeometry(1.2, 8, 8), ledWarmMat);
+        bulb2.position.set(bxGlow, fy + 26.2, by + 136);
+        g.add(bulb1, bulb2);
+      }
+      for (const plx of [bx + 68, bx + 288]) {
+        this.addBox(g, plx, fy + 4.5, by + 186, 10, 9, 10, potMat, false, true);
+        const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(6.2, 1), foilageMat);
+        bush.position.set(plx, fy + 11.5, by + 186);
+        g.add(bush);
+      }
+
+      addOverheadSign(midX, fy, by + 18, 'சரவணா மொட்டை மாடி உணவகம்', 'SARAVANA TERRACE RESTAURANT & LOUNGE', '#fbbf24', 86);
+    }
   }
 }
 

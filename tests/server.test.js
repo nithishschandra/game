@@ -692,3 +692,125 @@ test('Players enter buildings, open/close doors, respect locked rooms & wall col
     await game.close();
   }
 });
+
+test('Saravana Stores: 5 floors, Naveen guide, independent baskets & validated billing checkout', async () => {
+  const BuildingInteriors = require('../lib/building-interiors.js');
+  const deptBldg = WorldData.BUILDINGS.find((b) => b.id === 'dept_bldg');
+  assert.ok(deptBldg, 'Saravana Stores (dept_bldg) must exist');
+  assert.deepEqual(
+    { x: deptBldg.x, y: deptBldg.y, w: deptBldg.w, h: deptBldg.h },
+    { x: 640, y: 60, w: 340, h: 210 },
+    'Exterior footprint of Saravana Stores must remain untouched'
+  );
+  const layout = BuildingInteriors.getBuildingLayout(deptBldg);
+  assert.equal(layout.interiorFloors, 4);
+  assert.equal(layout.topFloor, 4);
+  assert.equal(layout.stairs.length, 4);
+  assert.ok(BuildingInteriors.getFloorLabel(layout, 4).includes('Rooftop'));
+
+  const game = createGameServer();
+  await new Promise((resolve) => game.httpServer.listen(0, '127.0.0.1', resolve));
+  const { port } = game.httpServer.address();
+  const alice = await connectClient(port);
+  const bob = await connectClient(port);
+  try {
+    const ssRes = await fetch(`http://127.0.0.1:${port}/js/saravana-stores.js`);
+    assert.equal(ssRes.status, 200);
+
+    alice.send({ type: 'join', name: 'Meena', gender: 'female', ageGroup: 'adult' });
+    const wAlice = await alice.waitFor((m) => m.type === 'welcome');
+    bob.send({ type: 'join', name: 'Karthik', gender: 'male', ageGroup: 'adult' });
+    const wBob = await bob.waitFor((m) => m.type === 'welcome');
+    const pA = game.players.get(wAlice.selfId);
+    const pB = game.players.get(wBob.selfId);
+
+    // 1. Verify store NPCs exist inside dept_bldg without breaking 110 outdoor bots
+    const priya = wAlice.npcs.find((n) => n.id === 'saravana_cashier_0');
+    assert.ok(priya && priya.buildingId === 'dept_bldg' && priya.floor === 0);
+
+    // 2. Naveen outside dept_bldg greets about Saravana Stores 5 floors
+    const naveen = wAlice.npcs.find((n) => n.id === 'bot_shop_2');
+    assert.ok(naveen && naveen.name === 'Naveen');
+    pA.x = naveen.x;
+    pA.y = naveen.y + 18;
+    alice.send({ type: 'interact', targetId: 'bot_shop_2' });
+    const naveenReply = await alice.waitFor((m) => m.type === 'chat' && m.senderId === 'bot_shop_2', 1200, 'Naveen greeting');
+    assert.ok(naveenReply.text.includes('Saravana Stores'));
+
+    // 3. Enter dept_bldg and climb staircases step-by-step all the way to Floor 4 (Rooftop Restaurant)
+    pA.x = layout.door.x;
+    pA.y = layout.door.y + 20;
+    alice.send({ type: 'interact', targetId: 'door_enter:dept_bldg' });
+    await bob.waitFor((m) => m.type === 'player_moved' && m.id === wAlice.selfId && m.buildingId === 'dept_bldg', 1200, 'enter dept_bldg');
+    assert.equal(pA.buildingId, 'dept_bldg');
+
+    for (let fl = 0; fl < 4; fl++) {
+      const stair = layout.stairs.find((s) => s.fromFloor === fl && s.toFloor === fl + 1);
+      assert.ok(stair, `stair from floor ${fl} to ${fl + 1} must exist`);
+      pA.x = stair.x;
+      pA.y = stair.yBottom;
+      for (const frac of [0.25, 0.55, 0.85, 1.0]) {
+        const sy = stair.yBottom + (stair.yTop - stair.yBottom) * frac;
+        alice.send({ type: 'move', x: stair.x, y: sy, dir: 'up', moving: true });
+      }
+      const climbed = await bob.waitFor(
+        (m) => m.type === 'player_moved' && m.id === wAlice.selfId && m.floor === fl + 1,
+        1200,
+        `climb floor ${fl + 1}`
+      );
+      assert.equal(climbed.floor, fl + 1);
+    }
+
+    // 4. Add expensive Jewellery exceeding ₹25,000, verify insufficient-balance guard at Floor 0 Billing
+    const startWallet = wAlice.walletYen ?? 60000;
+    alice.send({ type: 'store_basket_add', productId: 'f1_muhurtham_red', qty: 4 }); // ₹98,000 > startWallet
+    const syncHigh = await alice.waitFor((m) => m.type === 'store_basket_sync' && m.storeBasket.length === 1, 1200, 'basket high item');
+    assert.equal(syncHigh.storeBasket[0].productId, 'f1_muhurtham_red');
+
+    pA.floor = 0;
+    pA.elevation = layout.baseY;
+    const gfBill = layout.stations.find((s) => s.floor === 0 && s.action === 'billing_counter');
+    pA.x = gfBill.x;
+    pA.y = gfBill.y;
+
+    alice.send({ type: 'store_checkout' });
+    const failPay = await alice.waitFor((m) => m.type === 'store_checkout_result', 1200, 'insufficient funds checkout');
+    assert.equal(failPay.ok, false);
+    assert.equal(pA.walletYen, startWallet);
+
+    // 5. Swap to Cotton Saree (₹1,850) + Ghee Roast (₹280) while Karthik keeps his own independent basket
+    alice.send({ type: 'store_basket_update', productId: 'f1_muhurtham_red', qty: 0 });
+    alice.send({ type: 'store_basket_add', productId: 'gf_cotton_saree', qty: 1 });
+    alice.send({ type: 'store_basket_add', productId: 'f4_ghee_roast', qty: 1 });
+    pB.buildingId = 'dept_bldg';
+    pB.floor = 0;
+    pB.x = layout.door.x;
+    pB.y = layout.door.y - 12;
+    bob.send({ type: 'store_basket_add', productId: 'gf_linen_veshti', qty: 1 });
+
+    const aliceBasketSync = await alice.waitFor(
+      (m) => m.type === 'store_basket_sync' && m.storeBasket.length === 2,
+      1200,
+      'alice 2-item basket'
+    );
+    const bobBasketSync = await bob.waitFor(
+      (m) => m.type === 'store_basket_sync' && m.storeBasket.length === 1 && m.storeBasket[0].productId === 'gf_linen_veshti',
+      1200,
+      'bob independent basket'
+    );
+    assert.equal(aliceBasketSync.storeBasket.length, 2);
+    assert.equal(bobBasketSync.storeBasket[0].productId, 'gf_linen_veshti');
+
+    alice.send({ type: 'store_checkout' });
+    const paid = await alice.waitFor((m) => m.type === 'store_checkout_result', 1200, 'valid billing checkout');
+    assert.equal(paid.ok, true);
+    assert.equal(paid.receipt.total, 2130);
+    assert.equal(paid.walletYen, startWallet - 2130);
+    assert.equal(paid.storeBasket.length, 0);
+    assert.equal(pB.storeBasket.length, 1);
+  } finally {
+    alice.close();
+    bob.close();
+    await game.close();
+  }
+});

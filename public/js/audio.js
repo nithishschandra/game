@@ -12,9 +12,25 @@
     }
   }
 
+  let ambientTimer = null;
+  let ambientBuildingId = null;
+  let ambientFloor = 0;
+
+  function stopStoreAmbience() {
+    if (ambientTimer) {
+      clearInterval(ambientTimer);
+      ambientTimer = null;
+    }
+  }
+
   function setEnabled(flag) {
     enabled = Boolean(flag);
-    if (enabled) ensureContext();
+    if (enabled) {
+      ensureContext();
+      if (ambientBuildingId === 'dept_bldg') startAmbientLoop();
+    } else {
+      stopStoreAmbience();
+    }
   }
 
   function playTone(freq, duration, type = 'sine', gainVal = 0.04) {
@@ -53,11 +69,62 @@
     setTimeout(() => playTone(587, 0.12, 'square', 0.025), 80);
   }
 
+  function playBasketAdd() {
+    playTone(587.33, 0.07, 'triangle', 0.032);
+    setTimeout(() => playTone(783.99, 0.1, 'triangle', 0.035), 60);
+  }
+
+  function playStoreChime() {
+    playTone(523.25, 0.09, 'sine', 0.028);
+    setTimeout(() => playTone(659.25, 0.1, 'sine', 0.028), 90);
+    setTimeout(() => playTone(783.99, 0.16, 'sine', 0.03), 185);
+  }
+
+  function playCashRegister() {
+    playTone(1046.5, 0.07, 'triangle', 0.04);
+    setTimeout(() => playTone(1318.51, 0.09, 'triangle', 0.042), 75);
+    setTimeout(() => playTone(1567.98, 0.22, 'sine', 0.045), 160);
+  }
+
+  function startAmbientLoop() {
+    stopStoreAmbience();
+    const notesRetail = [523.25, 587.33, 659.25, 783.99, 880];
+    const notesRoof = [440, 523.25, 587.33, 659.25, 783.99];
+    let step = 0;
+    ambientTimer = setInterval(() => {
+      if (!enabled || ambientBuildingId !== 'dept_bldg') {
+        stopStoreAmbience();
+        return;
+      }
+      const scale = ambientFloor === 4 ? notesRoof : notesRetail;
+      const baseFreq = scale[(step * 2 + ambientFloor) % scale.length];
+      playTone(baseFreq, 0.34, 'sine', 0.009);
+      step += 1;
+    }, 3400);
+  }
+
+  function syncStoreAmbience(buildingId, floorIdx) {
+    const nextB = buildingId === 'dept_bldg' ? 'dept_bldg' : null;
+    const nextF = Number(floorIdx || 0);
+    if (nextB === ambientBuildingId && nextF === ambientFloor) return;
+    ambientBuildingId = nextB;
+    ambientFloor = nextF;
+    if (ambientBuildingId === 'dept_bldg' && enabled) {
+      startAmbientLoop();
+    } else {
+      stopStoreAmbience();
+    }
+  }
+
   root.GameAudio = {
     setEnabled,
     isEnabled: () => enabled,
     playChatPop,
     playShrineBell,
-    playVending
+    playVending,
+    playBasketAdd,
+    playStoreChime,
+    playCashRegister,
+    syncStoreAmbience
   };
 })(window);

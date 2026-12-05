@@ -830,3 +830,199 @@ kbd {
     grid-template-columns: 1fr;
   }
 }
+
+/* ================= SARAVANA STORES SHOPPING & BILLING MODAL ================= */
+#storeModal {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(760px, calc(100vw - 28px));
+  max-height: calc(100vh - 140px);
+  z-index: 48;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  box-shadow: 0 20px 55px rgba(0, 0, 0, 0.65);
+}
+
+.store-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  background: linear-gradient(90deg, rgba(136, 19, 55, 0.72), rgba(15, 23, 42, 0.85));
+  border-bottom: 1px solid rgba(251, 191, 36, 0.25);
+}
+
+.store-modal-title {
+  font-weight: 700;
+  font-size: 15px;
+  color: #fde68a;
+}
+
+.store-modal-sub {
+  font-size: 12px;
+  color: #cbd5e1;
+  margin-top: 2px;
+}
+
+.store-wallet-badge {
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  color: #6ee7b7;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  margin-right: 8px;
+}
+
+.store-modal-body {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 12px;
+  padding: 14px 16px;
+  overflow-y: auto;
+}
+
+.store-catalog-col,
+.store-basket-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.store-section-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #fbbf24;
+  font-weight: 700;
+}
+
+.store-item-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(30, 41, 59, 0.68);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.store-item-name {
+  font-weight: 600;
+  font-size: 13px;
+  color: #f8fafc;
+}
+
+.store-item-desc {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+
+.store-item-price {
+  font-weight: 700;
+  font-size: 13px;
+  color: #fde047;
+  white-space: nowrap;
+}
+
+.store-basket-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.store-basket-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  font-size: 12px;
+}
+
+.store-qty-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.store-qty-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.9);
+  color: #f8fafc;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.store-checkout-box {
+  margin-top: auto;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.store-total-line {
+  display: flex;
+  justify-content: space-between;
+  font-size: 14px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.store-pay-btn {
+  width: 100%;
+  padding: 9px 12px;
+  border: none;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #f59e0b, #ec4899);
+  color: #fff;
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.store-pay-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.store-receipt-box {
+  padding: 10px;
+  border-radius: 9px;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  color: #d1fae5;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.store-status-note {
+  font-size: 11.5px;
+  color: #fca5a5;
+}
+
+@media (max-width: 720px) {
+  .store-modal-body {
+    grid-template-columns: 1fr;
+  }
+}
