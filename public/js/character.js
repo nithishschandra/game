@@ -356,6 +356,29 @@ function aimBoneToward(modelRoot, bone, childBone, dx, dy, dz) {
   modelRoot.updateMatrixWorld(true);
 }
 
+const SHARED_CHAR_RING_GEO = new THREE.RingGeometry(11.5, 14.0, 24);
+const SHARED_CHAR_AO_GEO = new THREE.CircleGeometry(10.5, 14);
+const SHARED_CHAR_AO_MAT = new THREE.MeshBasicMaterial({ color: 0x040711, transparent: true, opacity: 0.42, depthWrite: false });
+const avatarTopMatCache = new Map();
+const avatarBottomMatCache = new Map();
+const avatarHairMatCache = new Map();
+
+let avatarBuildStampMs = 0;
+let avatarBuildsThisFrame = 0;
+const MAX_AVATAR_BUILDS_PER_FRAME = 2;
+
+function canBuildAvatarNow(priorityImmediate) {
+  if (priorityImmediate) return true;
+  const now = performance.now();
+  if (now - avatarBuildStampMs > 12) {
+    avatarBuildStampMs = now;
+    avatarBuildsThisFrame = 0;
+  }
+  if (avatarBuildsThisFrame >= MAX_AVATAR_BUILDS_PER_FRAME) return false;
+  avatarBuildsThisFrame++;
+  return true;
+}
+
 class CharacterRigInstance {
   constructor(id, c, engine) {
     this.id = id;
@@ -366,7 +389,7 @@ class CharacterRigInstance {
 
     // Selection / self ground indicator halo (subtle high-tech ring, zero blocky avatar!)
     this.ringMesh = new THREE.Mesh(
-      new THREE.RingGeometry(11.5, 14.0, 28),
+      SHARED_CHAR_RING_GEO,
       new THREE.MeshBasicMaterial({
         color: new THREE.Color(c.accentColor || '#f472b6'),
         side: THREE.DoubleSide,
@@ -380,10 +403,7 @@ class CharacterRigInstance {
     this.root.add(this.ringMesh);
 
     // Soft ambient-occlusion shadow disk directly beneath feet
-    this.aoShadow = new THREE.Mesh(
-      new THREE.CircleGeometry(10.5, 18),
-      new THREE.MeshBasicMaterial({ color: 0x040711, transparent: true, opacity: 0.42, depthWrite: false })
-    );
+    this.aoShadow = new THREE.Mesh(SHARED_CHAR_AO_GEO, SHARED_CHAR_AO_MAT);
     this.aoShadow.rotation.x = -Math.PI / 2;
     this.aoShadow.position.y = 0.2;
     this.root.add(this.aoShadow);
@@ -396,6 +416,8 @@ class CharacterRigInstance {
     this.modelGroup = null;
     this.bones = {};
     this.morphMeshes = [];
+    this.shadowMeshes = [];
+    this.lastCastShadow = true;
     this.builtSig = '';
     this.yaw = dirToYaw(c.dir);
     this.blinkTimer = 1.5 + Math.random() * 3.5;
@@ -407,7 +429,6 @@ class CharacterRigInstance {
     this.lastSeenMs = 0;
 
     engine.charactersRoot.add(this.root);
-    this.tryBuildAvatar(c);
   }
 
   triggerGesture(kind, durationSec = 2.0, nowSec = 0) {
@@ -415,7 +436,7 @@ class CharacterRigInstance {
     this.gestureUntil = nowSec + durationSec;
   }
 
-  tryBuildAvatar(c) {
+  tryBuildAvatar(c, priorityImmediate = false) {
     const gender = c.gender === 'male' ? 'male' : 'female';
     const roleVariant = (c.botGroup === 'civilian' && c.id && c.id.charCodeAt(c.id.length - 1) % 3 === 0) ? 'alt' : 'std';
     const sig = `${gender}|${c.ageGroup}|${c.outfit}|${c.hairStyle}|${c.hairColor}|${c.accentColor}|${c.accessory}|${c.workAction}|${c.carryingParcel}|${roleVariant}`;
@@ -424,6 +445,7 @@ class CharacterRigInstance {
 
     const baseGltf = humanAssets.getModel(gender, roleVariant);
     if (!baseGltf) return; // Still streaming GLB
+    if (!canBuildAvatarNow(priorityImmediate)) return;
 
     // Dispose old avatar instance cleanly
     if (this.modelGroup) {
@@ -435,9 +457,11 @@ class CharacterRigInstance {
       this.currentActionKey = '';
       this.bones = {};
       this.morphMeshes = [];
+      this.shadowMeshes = [];
     }
 
     this.builtSig = sig;
+    this.lastCastShadow = true;
     const model = SkeletonUtils.clone(baseGltf.scene);
     const scale = c.ageGroup === 'kid' ? 18.0 : 23.5;
     model.scale.setScalar(scale);
@@ -451,6 +475,7 @@ class CharacterRigInstance {
       if (!obj.isMesh) return;
       obj.castShadow = true;
       obj.receiveShadow = true;
+      this.shadowMeshes.push(obj);
 
       if (obj.morphTargetDictionary && obj.morphTargetInfluences) {
         this.morphMeshes.push(obj);
@@ -466,42 +491,52 @@ class CharacterRigInstance {
         obj.visible = (c.accessory === 'none' && gender === 'male' && (c.hairStyle === 'short' || c.outfit === 'hoodie' || c.outfit === 'techwear'));
       }
 
-      // Apply PBR fabric textures & realistic shading per body surface
+      // Apply cached PBR fabric textures & realistic shading per body surface
       if (obj.material) {
-        const clonedMat = obj.material.clone();
         const mName = obj.material.name || obj.name || '';
         if (mName.includes('Outfit_Top') || mName.includes('Wolf3D_Outfit_Top')) {
-          obj.material = new THREE.MeshPhysicalMaterial({
-            map: fabric.map,
-            normalMap: fabric.normalMap,
-            normalScale: new THREE.Vector2(0.7, 0.7),
-            roughness: fabric.roughness,
-            metalness: 0.04,
-            sheen: fabric.sheen,
-            sheenColor: new THREE.Color(c.accentColor || '#ffffff'),
-            sheenRoughness: 0.55
-          });
+          const topKey = `${c.outfit || 'hoodie'}:${c.accentColor || '#f472b6'}`;
+          let topMat = avatarTopMatCache.get(topKey);
+          if (!topMat) {
+            topMat = new THREE.MeshPhysicalMaterial({
+              map: fabric.map,
+              normalMap: fabric.normalMap,
+              normalScale: new THREE.Vector2(0.7, 0.7),
+              roughness: fabric.roughness,
+              metalness: 0.04,
+              sheen: fabric.sheen,
+              sheenColor: new THREE.Color(c.accentColor || '#ffffff'),
+              sheenRoughness: 0.55
+            });
+            avatarTopMatCache.set(topKey, topMat);
+          }
+          obj.material = topMat;
         } else if (mName.includes('Outfit_Bottom')) {
-          clonedMat.color = new THREE.Color(
-            c.outfit === 'police' ? '#0f172a' :
-            c.outfit === 'doctor' ? '#334155' :
-            c.outfit === 'yukata' ? '#1e1b4b' :
-            c.outfit === 'shrine' ? '#dc2626' : '#1e293b'
-          );
-          clonedMat.roughness = 0.78;
-          clonedMat.normalMap = fabric.normalMap;
-          obj.material = clonedMat;
+          const botKey = `${c.outfit || 'hoodie'}`;
+          let botMat = avatarBottomMatCache.get(botKey);
+          if (!botMat) {
+            botMat = obj.material.clone();
+            botMat.color = new THREE.Color(
+              c.outfit === 'police' ? '#0f172a' :
+              c.outfit === 'doctor' ? '#334155' :
+              c.outfit === 'yukata' ? '#1e1b4b' :
+              c.outfit === 'shrine' ? '#dc2626' : '#1e293b'
+            );
+            botMat.roughness = 0.78;
+            botMat.normalMap = fabric.normalMap;
+            avatarBottomMatCache.set(botKey, botMat);
+          }
+          obj.material = botMat;
         } else if (mName.includes('Hair')) {
-          clonedMat.color = new THREE.Color(c.hairColor || '#1e293b');
-          clonedMat.roughness = 0.45;
-          obj.material = clonedMat;
-        } else if (mName.includes('Eye')) {
-          clonedMat.roughness = 0.12;
-          clonedMat.metalness = 0.05;
-          obj.material = clonedMat;
-        } else {
-          clonedMat.roughness = Math.max(0.45, clonedMat.roughness || 0.6);
-          obj.material = clonedMat;
+          const hairKey = `${obj.material.uuid}:${c.hairColor || '#1e293b'}`;
+          let hairMat = avatarHairMatCache.get(hairKey);
+          if (!hairMat) {
+            hairMat = obj.material.clone();
+            hairMat.color = new THREE.Color(c.hairColor || '#1e293b');
+            hairMat.roughness = 0.45;
+            avatarHairMatCache.set(hairKey, hairMat);
+          }
+          obj.material = hairMat;
         }
       }
     });
@@ -580,7 +615,7 @@ class CharacterRigInstance {
     }
     this.root.visible = true;
 
-    this.tryBuildAvatar(c);
+    this.tryBuildAvatar(c, isSelf || isPreview);
     const gender = c.gender === 'male' ? 'male' : 'female';
     this.syncActions(gender);
 
@@ -768,19 +803,18 @@ class CharacterRigInstance {
 
     // LOD Mixer Update
     if (this.mixer) {
+      const wantShadow = !isPreview && (isSelf || distToCam < 480);
+      if (this.lastCastShadow !== wantShadow) {
+        this.lastCastShadow = wantShadow;
+        for (const m of this.shadowMeshes) m.castShadow = wantShadow;
+      }
       if (isPreview || isSelf || distToCam < 540) {
         this.mixer.update(dt);
-        if (this.modelGroup) {
-          this.modelGroup.traverse((o) => { if (o.isMesh) o.castShadow = !isPreview; });
-        }
       } else {
         this.lodAccumulator += dt;
         if (this.lodAccumulator >= 0.05) {
           this.mixer.update(this.lodAccumulator);
           this.lodAccumulator = 0;
-        }
-        if (this.modelGroup) {
-          this.modelGroup.traverse((o) => { if (o.isMesh) o.castShadow = false; });
         }
       }
     }
@@ -890,13 +924,22 @@ export function drawCharacter(engine, c, timeSec, isSelf, isSelected, opts = {})
   const map = getRigMap(engine);
   const key = c.id || 'preview';
   let inst = map.get(key);
+  const distToCam = opts.distToCam !== undefined ? opts.distToCam : 0;
+
+  if (!opts.isPreview && !isSelf && distToCam > 1180) {
+    if (inst) {
+      inst.lastSeenMs = performance.now();
+      inst.root.visible = false;
+    }
+    return;
+  }
+
   if (!inst) {
     inst = new CharacterRigInstance(key, c, engine);
     map.set(key, inst);
   }
 
   const dt = opts.dt !== undefined ? opts.dt : 0.016;
-  const distToCam = opts.distToCam !== undefined ? opts.distToCam : 0;
   const groundY = opts.groundY !== undefined
     ? opts.groundY
     : (window.WorldRenderer ? window.WorldRenderer.getGroundHeight(c.x, c.y) : 0);

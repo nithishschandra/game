@@ -52,21 +52,23 @@ export function createEngine(canvas, opts = {}) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = isPreview ? 1.15 : 1.08;
   renderer.shadowMap.enabled = !isPreview;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  const maxDpr = Math.min(window.devicePixelRatio || 1, 2);
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  const maxDpr = Math.min(window.devicePixelRatio || 1, isPreview ? 1.25 : 1.5);
   renderer.setPixelRatio(maxDpr);
 
   const scene = new THREE.Scene();
   scene.fog = new THREE.Fog(0x0f152b, 700, 2300);
 
-  // Environment IBL for realistic skin speculars, glass, cars & wet roads
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const roomEnv = new RoomEnvironment();
-  const envRT = pmrem.fromScene(roomEnv, 0.04);
-  scene.environment = envRT.texture;
-  scene.environmentIntensity = isPreview ? 0.85 : 0.65;
-  roomEnv.dispose();
-  pmrem.dispose();
+  // Environment IBL for main world only (preview uses fast 3-point studio lighting)
+  if (!isPreview) {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    const envRT = pmrem.fromScene(roomEnv, 0.04);
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.65;
+    roomEnv.dispose();
+    pmrem.dispose();
+  }
 
   const camera = new THREE.PerspectiveCamera(44, 1, isPreview ? 0.1 : 6.0, isPreview ? 250 : 6500);
 
@@ -85,17 +87,16 @@ export function createEngine(canvas, opts = {}) {
   dirLight.position.set(180, 320, 210);
   if (!isPreview) {
     dirLight.castShadow = true;
-    dirLight.shadow.mapSize.set(2048, 2048);
-    const d = 480;
+    dirLight.shadow.mapSize.set(1024, 1024);
+    const d = 360;
     dirLight.shadow.camera.left = -d;
     dirLight.shadow.camera.right = d;
     dirLight.shadow.camera.top = d;
     dirLight.shadow.camera.bottom = -d;
     dirLight.shadow.camera.near = 20;
-    dirLight.shadow.camera.far = 1400;
-    dirLight.shadow.bias = -0.0004;
-    dirLight.shadow.normalBias = 0.025;
-    dirLight.shadow.radius = 2.5;
+    dirLight.shadow.camera.far = 1150;
+    dirLight.shadow.bias = -0.0005;
+    dirLight.shadow.normalBias = 0.03;
   }
   scene.add(dirLight);
   scene.add(dirLight.target);
@@ -105,11 +106,11 @@ export function createEngine(canvas, opts = {}) {
   fillLight.position.set(-160, 140, -180);
   scene.add(fillLight);
 
-  // Local atmospheric streetlamp point lights that follow camera
+  // Local atmospheric streetlamp point lights that follow camera (2 lights for fast PBR shading)
   const localLights = [];
   if (!isPreview) {
-    for (let i = 0; i < 4; i++) {
-      const pl = new THREE.PointLight(0xffcb77, 0.0, 280, 1.6);
+    for (let i = 0; i < 2; i++) {
+      const pl = new THREE.PointLight(0xffcb77, 0.0, 290, 1.5);
       scene.add(pl);
       localLights.push(pl);
     }
@@ -129,13 +130,18 @@ export function createEngine(canvas, opts = {}) {
   const tempVec = new THREE.Vector3();
   const camDir = new THREE.Vector3();
   const projVec = new THREE.Vector3();
+  const occPlayerVec = new THREE.Vector3();
+  const occEyeVec = new THREE.Vector3();
+  const occHitVec = new THREE.Vector3();
+  const occludedSet = new Set();
+  let occFrameCounter = 0;
   let viewportW = 0;
   let viewportH = 0;
 
   function setSize(w, h) {
     const cssW = Math.max(1, Math.round(w));
     const cssH = Math.max(1, Math.round(h));
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, isPreview ? 1.25 : 1.5);
     const targetBufW = Math.max(1, Math.round(cssW * dpr));
     const targetBufH = Math.max(1, Math.round(cssH * dpr));
     if (viewportW !== cssW || viewportH !== cssH || canvas.width !== targetBufW || canvas.height !== targetBufH) {
@@ -150,35 +156,77 @@ export function createEngine(canvas, opts = {}) {
   setSize(canvas.clientWidth || canvas.width || 1, canvas.clientHeight || canvas.height || 1);
 
   function registerOccludable(group, materials) {
-    occludables.push({ group, materials, currentOpacity: 1.0 });
+    occludables.push({
+      group,
+      sharedMaterials: materials,
+      fadeMaterials: null,
+      usingCloned: false,
+      currentOpacity: 1.0
+    });
+  }
+
+  function applyFadeMaterials(item, useFadeClones) {
+    if (item.usingCloned === useFadeClones) return;
+    if (useFadeClones) {
+      if (!item.fadeMaterials) {
+        const cloneMap = new Map();
+        const clonedList = [];
+        for (const m of item.sharedMaterials) {
+          const cm = m.clone();
+          cm.userData = { ...m.userData };
+          cloneMap.set(m, cm);
+          clonedList.push(cm);
+        }
+        item.fadeMaterials = clonedList;
+        item.cloneMap = cloneMap;
+      }
+      item.group.traverse((obj) => {
+        if (obj.isMesh && item.cloneMap.has(obj.material)) {
+          obj.material = item.cloneMap.get(obj.material);
+        }
+      });
+      item.usingCloned = true;
+    } else if (item.cloneMap) {
+      const reverseMap = new Map();
+      for (const [orig, cm] of item.cloneMap) reverseMap.set(cm, orig);
+      item.group.traverse((obj) => {
+        if (obj.isMesh && reverseMap.has(obj.material)) {
+          obj.material = reverseMap.get(obj.material);
+        }
+      });
+      item.usingCloned = false;
+    }
   }
 
   function updateOcclusion(camEye, targetPos) {
     if (isPreview || !targetPos || occludables.length === 0) return;
 
-    const pVec = new THREE.Vector3(targetPos.x, (targetPos.y || 0) + 22, targetPos.z);
-    const eVec = new THREE.Vector3(camEye[0], camEye[1], camEye[2]);
-    camDir.subVectors(pVec, eVec);
-    const dist = camDir.length();
-    if (dist < 10) return;
-    camDir.normalize();
+    occFrameCounter++;
+    if (occFrameCounter % 2 === 1) {
+      occPlayerVec.set(targetPos.x, (targetPos.y || 0) + 22, targetPos.z);
+      occEyeVec.set(camEye[0], camEye[1], camEye[2]);
+      camDir.subVectors(occPlayerVec, occEyeVec);
+      const dist = camDir.length();
+      if (dist < 10) return;
+      camDir.normalize();
 
-    const occludedSet = new Set();
-    // Check intersection between camera and player (leave small buffer around player)
-    for (const item of occludables) {
-      const box = item.group.userData.worldBox;
-      if (!box) continue;
-      // Bounding proximity check around camera-to-player ray before intersecting child meshes
-      const minX = Math.min(eVec.x, pVec.x) - 45;
-      const maxX = Math.max(eVec.x, pVec.x) + 45;
-      const minZ = Math.min(eVec.z, pVec.z) - 45;
-      const maxZ = Math.max(eVec.z, pVec.z) + 45;
-      if (box.max.x >= minX && box.min.x <= maxX && box.max.z >= minZ && box.min.z <= maxZ) {
-        raycaster.set(eVec, camDir);
-        raycaster.far = dist - 10;
-        const hits = raycaster.intersectObject(item.group, true);
-        if (hits.length > 0) {
-          occludedSet.add(item);
+      occludedSet.clear();
+      raycaster.set(occEyeVec, camDir);
+      const minX = Math.min(occEyeVec.x, occPlayerVec.x) - 45;
+      const maxX = Math.max(occEyeVec.x, occPlayerVec.x) + 45;
+      const minZ = Math.min(occEyeVec.z, occPlayerVec.z) - 45;
+      const maxZ = Math.max(occEyeVec.z, occPlayerVec.z) + 45;
+
+      for (const item of occludables) {
+        if (!item.group.visible) continue;
+        const box = item.group.userData.worldBox;
+        if (!box) continue;
+        if (box.max.x >= minX && box.min.x <= maxX && box.max.z >= minZ && box.min.z <= maxZ) {
+          if (raycaster.ray.intersectBox(box, occHitVec)) {
+            if (occHitVec.distanceTo(occEyeVec) < dist - 10) {
+              occludedSet.add(item);
+            }
+          }
         }
       }
     }
@@ -186,12 +234,18 @@ export function createEngine(canvas, opts = {}) {
     for (const item of occludables) {
       const want = occludedSet.has(item) ? 0.26 : 1.0;
       if (Math.abs(item.currentOpacity - want) > 0.01) {
-        item.currentOpacity += (want - item.currentOpacity) * 0.22;
+        item.currentOpacity += (want - item.currentOpacity) * 0.25;
         const isTrans = item.currentOpacity < 0.99;
-        for (const m of item.materials) {
-          m.transparent = isTrans || Boolean(m.userData.baseTransparent);
-          m.opacity = isTrans ? item.currentOpacity * (m.userData.baseOpacity ?? 1.0) : (m.userData.baseOpacity ?? 1.0);
-          m.depthWrite = !isTrans && (m.userData.baseDepthWrite !== false);
+        if (isTrans) {
+          applyFadeMaterials(item, true);
+          for (const m of item.fadeMaterials) {
+            m.transparent = true;
+            m.opacity = item.currentOpacity * (m.userData.baseOpacity ?? 1.0);
+            m.depthWrite = false;
+          }
+        } else {
+          item.currentOpacity = 1.0;
+          applyFadeMaterials(item, false);
         }
       }
     }

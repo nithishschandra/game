@@ -85,17 +85,17 @@ export function getCityPBRSet(key) {
 
   let set;
   if (key === 'asphalt') {
-    set = makeTexturePair(256, 24, 20, (cCtx, rCtx, h, s) => {
+    set = makeTexturePair(128, 24, 20, (cCtx, rCtx, h, s) => {
       const cImg = cCtx.createImageData(s, s);
       const rImg = rCtx.createImageData(s, s);
       for (let y = 0; y < s; y++) {
         for (let x = 0; x < s; x++) {
           const fine =
-            Math.sin(x * 0.6 + hash2D(x >> 1, y >> 1) * 0.8) * 0.5 +
-            Math.cos(y * 0.6 + hash2D(y >> 1, x >> 1) * 0.8) * 0.5;
+            Math.sin(x * 0.9 + hash2D(x >> 1, y >> 1) * 0.8) * 0.5 +
+            Math.cos(y * 0.9 + hash2D(y >> 1, x >> 1) * 0.8) * 0.5;
           const patch =
-            Math.sin(x * 0.049) * Math.cos(y * 0.049) * 0.5 +
-            Math.sin((x + y) * 0.0245) * 0.5;
+            Math.sin(x * 0.098) * Math.cos(y * 0.098) * 0.5 +
+            Math.sin((x + y) * 0.049) * 0.5;
           const damp = patch > 0.35 ? (patch - 0.35) * 0.8 : 0.0;
           const base = 38 + fine * 4 - damp * 6;
           const idx = (y * s + x) * 4;
@@ -115,7 +115,7 @@ export function getCityPBRSet(key) {
       rCtx.putImageData(rImg, 0, 0);
     });
   } else if (key === 'sidewalk') {
-    set = makeTexturePair(256, 12, 12, (cCtx, rCtx, h, s) => {
+    set = makeTexturePair(128, 12, 12, (cCtx, rCtx, h, s) => {
       cCtx.fillStyle = '#475569';
       cCtx.fillRect(0, 0, s, s);
       rCtx.fillStyle = '#c8c8c8';
@@ -140,12 +140,12 @@ export function getCityPBRSet(key) {
       }
     });
   } else if (key === 'alley') {
-    set = makeTexturePair(256, 10, 10, (cCtx, rCtx, h, s) => {
+    set = makeTexturePair(128, 10, 10, (cCtx, rCtx, h, s) => {
       cCtx.fillStyle = '#262235';
       cCtx.fillRect(0, 0, s, s);
       rCtx.fillStyle = '#a0a0a0';
       rCtx.fillRect(0, 0, s, s);
-      const rw = 42, rh = 24;
+      const rw = 32, rh = 16;
       for (let row = 0; row * rh < s + rh; row++) {
         const off = (row % 2) * (rw * 0.5);
         for (let col = -1; col * rw < s + rw; col++) {
@@ -167,13 +167,13 @@ export function getCityPBRSet(key) {
       }
     });
   } else if (key === 'grass') {
-    set = makeTexturePair(256, 10, 10, (cCtx, rCtx, h, s) => {
+    set = makeTexturePair(128, 10, 10, (cCtx, rCtx, h, s) => {
       const cImg = cCtx.createImageData(s, s);
       const rImg = rCtx.createImageData(s, s);
       for (let y = 0; y < s; y++) {
         for (let x = 0; x < s; x++) {
           const n = hash2D(x, y);
-          const n2 = Math.sin(x * 0.08) * Math.cos(y * 0.08) * 0.5 + 0.5;
+          const n2 = Math.sin(x * 0.16) * Math.cos(y * 0.16) * 0.5 + 0.5;
           const idx = (y * s + x) * 4;
           cImg.data[idx] = 32 + n * 18 + n2 * 10;
           cImg.data[idx + 1] = 88 + n * 34 + n2 * 18;
@@ -188,75 +188,75 @@ export function getCityPBRSet(key) {
       rCtx.putImageData(rImg, 0, 0);
     });
   } else if (key === 'wood') {
-    set = makeTexturePair(256, 2, 2, (cCtx, rCtx, h, s) => {
+    set = makeTexturePair(128, 2, 2, (cCtx, rCtx, h, s) => {
       cCtx.fillStyle = '#4a3222';
       cCtx.fillRect(0, 0, s, s);
       rCtx.fillStyle = '#c8c8c8';
       rCtx.fillRect(0, 0, s, s);
       for (let x = 0; x < s; x++) {
-        const plank = Math.floor(x / 24);
-        const seam = x % 24 <= 1;
+        const plank = Math.floor(x / 16);
+        const seam = x % 16 <= 1;
         const shade = (hash2D(plank, 3) - 0.5) * 18;
         cCtx.fillStyle = seam
           ? '#24160e'
           : `rgb(${Math.round(86 + shade)}, ${Math.round(58 + shade * 0.7)}, ${Math.round(40 + shade * 0.5)})`;
         cCtx.fillRect(x, 0, 1, s);
         for (let y = 0; y < s; y++) {
-          const grain = Math.sin(y * 0.14 + hash2D(x, 1) * 3.0) * 0.15;
+          const grain = Math.sin(y * 0.22 + hash2D(x, 1) * 3.0) * 0.15;
           h[y * s + x] = seam ? 0.1 : 0.7 + grain + hash2D(x, y) * 0.08;
         }
       }
     });
   } else if (key === 'concrete') {
-    set = makeTexturePair(256, 2, 2, (cCtx, rCtx, h, s) => {
+    set = makeTexturePair(128, 2, 2, (cCtx, rCtx, h, s) => {
       cCtx.fillStyle = '#cbd5e1';
       cCtx.fillRect(0, 0, s, s);
       rCtx.fillStyle = '#b4b4b4';
       rCtx.fillRect(0, 0, s, s);
       for (let y = 0; y < s; y++) {
         for (let x = 0; x < s; x++) {
-          const seam = x % 64 <= 1 || y % 64 <= 1;
+          const seam = x % 32 <= 1 || y % 32 <= 1;
           const n = hash2D(x, y);
           h[y * s + x] = seam ? 0.15 : 0.65 + n * 0.12;
         }
       }
       cCtx.strokeStyle = 'rgba(15, 23, 42, 0.25)';
-      cCtx.lineWidth = 2;
-      for (let p = 0; p < s; p += 64) {
+      cCtx.lineWidth = 1.5;
+      for (let p = 0; p < s; p += 32) {
         cCtx.beginPath(); cCtx.moveTo(p, 0); cCtx.lineTo(p, s); cCtx.stroke();
         cCtx.beginPath(); cCtx.moveTo(0, p); cCtx.lineTo(s, p); cCtx.stroke();
       }
     });
   } else if (key === 'kawara') {
-    set = makeTexturePair(256, 3, 2, (cCtx, rCtx, h, s) => {
+    set = makeTexturePair(128, 3, 2, (cCtx, rCtx, h, s) => {
       cCtx.fillStyle = '#1e293b';
       cCtx.fillRect(0, 0, s, s);
       rCtx.fillStyle = '#888888';
       rCtx.fillRect(0, 0, s, s);
       for (let y = 0; y < s; y++) {
-        const row = y % 28;
+        const row = y % 16;
         for (let x = 0; x < s; x++) {
-          const colWave = Math.cos((x / 20) * Math.PI * 2) * 0.5 + 0.5;
-          const rowStep = row / 28;
+          const colWave = Math.cos((x / 16) * Math.PI * 2) * 0.5 + 0.5;
+          const rowStep = row / 16;
           h[y * s + x] = colWave * 0.5 + rowStep * 0.5;
         }
       }
       cCtx.fillStyle = '#334155';
-      for (let y = 0; y < s; y += 28) {
-        cCtx.fillRect(0, y, s, 4);
+      for (let y = 0; y < s; y += 16) {
+        cCtx.fillRect(0, y, s, 2);
       }
     });
   } else {
     // Water dual ripple normal map
-    const normData = new Float32Array(256 * 256);
-    for (let y = 0; y < 256; y++) {
-      for (let x = 0; x < 256; x++) {
-        normData[y * 256 + x] =
-          Math.sin(x * 0.098 + Math.cos(y * 0.073) * 2.0) * 0.5 +
-          Math.cos(y * 0.122 + Math.sin(x * 0.049) * 2.0) * 0.5;
+    const normData = new Float32Array(128 * 128);
+    for (let y = 0; y < 128; y++) {
+      for (let x = 0; x < 128; x++) {
+        normData[y * 128 + x] =
+          Math.sin(x * 0.196 + Math.cos(y * 0.146) * 2.0) * 0.5 +
+          Math.cos(y * 0.244 + Math.sin(x * 0.098) * 2.0) * 0.5;
       }
     }
-    const normalMap = buildNormalFromHeight(normData, 256, 1.4);
+    const normalMap = buildNormalFromHeight(normData, 128, 1.4);
     normalMap.repeat.set(3, 3);
     set = { map: null, roughnessMap: null, normalMap };
   }
@@ -377,7 +377,7 @@ export function getOutfitFabricMaterialProps(outfit, accentColor = '#f472b6') {
 }
 
 export function buildShopInteriorTexture(building) {
-  const key = `interior:${building.id}`;
+  const key = `interior:${building.type}:${building.accent || '#38bdf8'}`;
   if (outfitTexCache.has(key)) return outfitTexCache.get(key);
 
   const c = makeCanvas(256, 128);

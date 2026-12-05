@@ -186,64 +186,69 @@
   }
 
   let lastPreviewNow = performance.now();
+  let lastPreviewDraw = 0;
   function renderPreview(now) {
-    const dt = Math.min(0.05, (now - lastPreviewNow) / 1000);
-    lastPreviewNow = now;
-    if (!joined && previewGL) {
-      const timeSec = now / 1000;
-      const previewEnv = {
-        skyTop: [0.09, 0.08, 0.22],
-        skyHorizon: [0.16, 0.14, 0.34],
-        fogColor: [0.12, 0.11, 0.27],
-        fogNear: 200,
-        fogFar: 600,
-        lightDir: [0.45, 0.78, 0.55],
-        lightColor: [0.95, 0.92, 1.0],
-        skyAmbient: [0.55, 0.52, 0.75],
-        groundAmbient: [0.28, 0.25, 0.40],
-        hemiIntensity: 1.25,
-        dirIntensity: 2.0
-      };
-      previewGL.beginFrame(
-        previewCanvas.clientWidth || previewCanvas.width,
-        previewCanvas.clientHeight || previewCanvas.height,
-        [0, 27, 74],
-        [0, 21, 0],
-        38,
-        previewEnv
-      );
+    if (joined) return; // Stop preview render loop once entered city
+    if (now - lastPreviewDraw >= 32) {
+      const dt = Math.min(0.05, (now - lastPreviewNow) / 1000);
+      lastPreviewNow = now;
+      lastPreviewDraw = now;
+      if (previewGL) {
+        const timeSec = now / 1000;
+        const previewEnv = {
+          skyTop: [0.09, 0.08, 0.22],
+          skyHorizon: [0.16, 0.14, 0.34],
+          fogColor: [0.12, 0.11, 0.27],
+          fogNear: 200,
+          fogFar: 600,
+          lightDir: [0.45, 0.78, 0.55],
+          lightColor: [0.95, 0.92, 1.0],
+          skyAmbient: [0.55, 0.52, 0.75],
+          groundAmbient: [0.28, 0.25, 0.40],
+          hemiIntensity: 1.25,
+          dirIntensity: 2.0
+        };
+        previewGL.beginFrame(
+          previewCanvas.clientWidth || previewCanvas.width,
+          previewCanvas.clientHeight || previewCanvas.height,
+          [0, 27, 74],
+          [0, 21, 0],
+          38,
+          previewEnv
+        );
 
-      if (previewPedestalRing) {
-        previewPedestalRing.material.color.set(accentColorInput.value || '#f472b6');
+        if (previewPedestalRing) {
+          previewPedestalRing.material.color.set(accentColorInput.value || '#f472b6');
+        }
+
+        const [selGender, selAge] = (characterTypeSelect ? characterTypeSelect.value : 'female_adult').split('_');
+        const previewChar = {
+          id: 'preview',
+          name: nameInput.value.trim() || 'Traveler',
+          gender: selGender || 'female',
+          ageGroup: selAge || 'adult',
+          outfit: outfitSelect.value,
+          hairStyle: hairSelect.value,
+          hairColor: hairColorInput.value,
+          accentColor: accentColorInput.value,
+          accessory: accessorySelect.value,
+          status: statusInput.value.trim(),
+          x: 0,
+          y: 0,
+          dir: 'down',
+          moving: false
+        };
+        drawCharacter(previewGL, previewChar, timeSec, false, false, {
+          dt,
+          isPreview: true,
+          groundY: 0,
+          worldX: 0,
+          worldZ: 0,
+          yawOverride: Math.sin(timeSec * 0.75) * 0.52,
+          hideRings: true
+        });
+        previewGL.render();
       }
-
-      const [selGender, selAge] = (characterTypeSelect ? characterTypeSelect.value : 'female_adult').split('_');
-      const previewChar = {
-        id: 'preview',
-        name: nameInput.value.trim() || 'Traveler',
-        gender: selGender || 'female',
-        ageGroup: selAge || 'adult',
-        outfit: outfitSelect.value,
-        hairStyle: hairSelect.value,
-        hairColor: hairColorInput.value,
-        accentColor: accentColorInput.value,
-        accessory: accessorySelect.value,
-        status: statusInput.value.trim(),
-        x: 0,
-        y: 0,
-        dir: 'down',
-        moving: false
-      };
-      drawCharacter(previewGL, previewChar, timeSec, false, false, {
-        dt,
-        isPreview: true,
-        groundY: 0,
-        worldX: 0,
-        worldZ: 0,
-        yawOverride: Math.sin(timeSec * 0.75) * 0.52,
-        hideRings: true
-      });
-      previewGL.render();
     }
     requestAnimationFrame(renderPreview);
   }
@@ -1756,11 +1761,61 @@
         );
       }
 
-      renderMinimap();
+      renderMinimap(nowMs);
     }
   }
 
-  function renderMinimap() {
+  let minimapBgCanvas = null;
+  let lastMinimapAt = 0;
+
+  function ensureMinimapBg(mw, mh) {
+    if (minimapBgCanvas && minimapBgCanvas.width === mw && minimapBgCanvas.height === mh) {
+      return minimapBgCanvas;
+    }
+    const bg = document.createElement('canvas');
+    bg.width = mw;
+    bg.height = mh;
+    const bctx = bg.getContext('2d');
+    const sx = mw / WORLD_WIDTH;
+    const sy = mh / WORLD_HEIGHT;
+
+    bctx.fillStyle = '#0f172a';
+    bctx.fillRect(0, 0, mw, mh);
+
+    const zoneColors = [
+      'rgba(56, 189, 248, 0.12)',
+      'rgba(251, 113, 133, 0.12)',
+      'rgba(52, 211, 153, 0.12)',
+      'rgba(168, 85, 247, 0.12)'
+    ];
+    ZONES.forEach((z, idx) => {
+      bctx.fillStyle = zoneColors[idx % zoneColors.length];
+      bctx.fillRect(z.x * sx, z.y * sy, z.w * sx, z.h * sy);
+    });
+
+    for (const st of STREETS) {
+      bctx.fillStyle = st.isMain ? 'rgba(250, 204, 21, 0.35)' : 'rgba(15, 23, 42, 0.72)';
+      bctx.fillRect(st.x * sx, st.y * sy, Math.max(1, st.w * sx), Math.max(1, st.h * sy));
+    }
+
+    bctx.fillStyle = 'rgba(148, 163, 184, 0.52)';
+    for (const b of BUILDINGS) {
+      bctx.fillRect(b.x * sx, b.y * sy, Math.max(1.5, b.w * sx), Math.max(1.5, b.h * sy));
+    }
+
+    bctx.fillStyle = 'rgba(34, 197, 94, 0.65)';
+    for (const pg of PLAYGROUNDS) {
+      bctx.fillRect(pg.x * sx, pg.y * sy, Math.max(2, pg.w * sx), Math.max(2, pg.h * sy));
+    }
+
+    minimapBgCanvas = bg;
+    return bg;
+  }
+
+  function renderMinimap(nowMs) {
+    if (nowMs - lastMinimapAt < 66) return;
+    lastMinimapAt = nowMs;
+
     const mw = minimapCanvas.width;
     const mh = minimapCanvas.height;
     const me = players.get(selfId);
@@ -1781,21 +1836,18 @@
         const px = (wx) => ox + (wx - b.x) * scale;
         const py = (wy) => oy + (wy - b.y) * scale;
 
-        // Building footprint
         minimapCtx.fillStyle = '#1e293b';
         minimapCtx.fillRect(ox, oy, b.w * scale, b.h * scale);
         minimapCtx.strokeStyle = '#38bdf8';
         minimapCtx.lineWidth = 1.5;
         minimapCtx.strokeRect(ox, oy, b.w * scale, b.h * scale);
 
-        // Interior partition walls
         minimapCtx.fillStyle = '#94a3b8';
         for (const w of layout.walls) {
           if (w.floor !== curFl) continue;
           minimapCtx.fillRect(px(w.x), py(w.y), Math.max(1, w.w * scale), Math.max(1, w.h * scale));
         }
 
-        // Staircases connecting floor
         for (const st of layout.stairs) {
           if (st.fromFloor !== curFl && st.toFloor !== curFl) continue;
           const syMin = Math.min(st.yBottom, st.yTop);
@@ -1804,7 +1856,6 @@
           minimapCtx.fillRect(px(st.x - st.width * 0.5), py(syMin), Math.max(3, st.width * scale), Math.max(4, syH * scale));
         }
 
-        // Room Doors (green=open, red=locked, amber=closed)
         for (const d of layout.doors) {
           if (d.floor !== curFl) continue;
           const isOpen = Boolean(doorStates[d.id]);
@@ -1812,18 +1863,15 @@
           minimapCtx.fillRect(px(d.x - d.width * 0.5), py(d.y - 3), Math.max(3, d.width * scale), 3);
         }
 
-        // Exterior Entrance/Exit on Ground Floor
         if (curFl === 0) {
           minimapCtx.fillStyle = '#10b981';
           minimapCtx.fillRect(px(layout.door.x - layout.door.width * 0.5), py(layout.door.y - 3), Math.max(6, layout.door.width * scale), 4);
         }
 
-        // Floor label
         minimapCtx.fillStyle = '#e2e8f0';
         minimapCtx.font = 'bold 10px sans-serif';
         minimapCtx.fillText(`${BI.getFloorLabel(layout, curFl)}`, 6, 12);
 
-        // Players in same building & floor
         for (const [id, p] of players) {
           if (p.buildingId !== me.buildingId || (p.floor || 0) !== curFl) continue;
           minimapCtx.fillStyle = id === selfId ? '#f472b6' : '#38bdf8';
@@ -1838,38 +1886,7 @@
     const sx = mw / WORLD_WIDTH;
     const sy = mh / WORLD_HEIGHT;
 
-    minimapCtx.fillStyle = '#0f172a';
-    minimapCtx.fillRect(0, 0, mw, mh);
-
-    // Zone tints
-    const zoneColors = [
-      'rgba(56, 189, 248, 0.12)',
-      'rgba(251, 113, 133, 0.12)',
-      'rgba(52, 211, 153, 0.12)',
-      'rgba(168, 85, 247, 0.12)'
-    ];
-    ZONES.forEach((z, idx) => {
-      minimapCtx.fillStyle = zoneColors[idx % zoneColors.length];
-      minimapCtx.fillRect(z.x * sx, z.y * sy, z.w * sx, z.h * sy);
-    });
-
-    // 20 Streets (Main Streets highlighted)
-    for (const st of STREETS) {
-      minimapCtx.fillStyle = st.isMain ? 'rgba(250, 204, 21, 0.35)' : 'rgba(15, 23, 42, 0.72)';
-      minimapCtx.fillRect(st.x * sx, st.y * sy, Math.max(1, st.w * sx), Math.max(1, st.h * sy));
-    }
-
-    // Buildings (112 total)
-    minimapCtx.fillStyle = 'rgba(148, 163, 184, 0.52)';
-    for (const b of BUILDINGS) {
-      minimapCtx.fillRect(b.x * sx, b.y * sy, Math.max(1.5, b.w * sx), Math.max(1.5, b.h * sy));
-    }
-
-    // Playgrounds
-    minimapCtx.fillStyle = 'rgba(34, 197, 94, 0.65)';
-    for (const pg of PLAYGROUNDS) {
-      minimapCtx.fillRect(pg.x * sx, pg.y * sy, Math.max(2, pg.w * sx), Math.max(2, pg.h * sy));
-    }
+    minimapCtx.drawImage(ensureMinimapBg(mw, mh), 0, 0);
 
     // Active Accidents
     for (const [, acc] of accidents) {
@@ -1883,7 +1900,7 @@
     // NPCs
     for (const [, npc] of npcs) {
       if (npc.sirensActive) {
-        minimapCtx.fillStyle = Math.floor(performance.now() / 220) % 2 === 0 ? '#ef4444' : '#3b82f6';
+        minimapCtx.fillStyle = Math.floor(nowMs / 220) % 2 === 0 ? '#ef4444' : '#3b82f6';
         minimapCtx.fillRect(npc.x * sx - 2, npc.y * sy - 2, 4, 4);
       } else {
         minimapCtx.fillStyle = '#fbbf24';
@@ -1912,7 +1929,13 @@
     );
   }
 
+  let lastJoinBgDraw = 0;
   function loop(now) {
+    if (!joined && now - lastJoinBgDraw < 48) {
+      requestAnimationFrame(loop);
+      return;
+    }
+    lastJoinBgDraw = now;
     const dt = Math.min(0.05, (now - lastFrame) / 1000);
     lastFrame = now;
     update(dt, now);

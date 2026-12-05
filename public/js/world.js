@@ -135,31 +135,39 @@ function drawRoundedRect2D(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+const UNIT_BOX_GEO = new THREE.BoxGeometry(1, 1, 1);
+const signTextureCache = new Map();
+
 function makeSignTexture(engine, b) {
+  const cacheKey = `${b.jp || ''}|${b.label || ''}|${b.accent || '#38bdf8'}`;
+  if (signTextureCache.has(cacheKey)) return signTextureCache.get(cacheKey);
+
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 128;
+  c.width = 256;
+  c.height = 64;
   const ctx = c.getContext('2d');
 
   ctx.fillStyle = '#090f22';
-  drawRoundedRect2D(ctx, 4, 4, 504, 120, 20);
+  drawRoundedRect2D(ctx, 2, 2, 252, 60, 10);
   ctx.fill();
 
-  ctx.lineWidth = 8;
+  ctx.lineWidth = 4;
   ctx.strokeStyle = b.accent || '#38bdf8';
   ctx.stroke();
 
   ctx.fillStyle = '#f8fafc';
-  ctx.font = 'bold 46px "Segoe UI", "Yu Gothic", sans-serif';
+  ctx.font = 'bold 21px "Segoe UI", "Nirmala UI", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(b.jp, 256, 48);
+  ctx.fillText(b.jp, 128, 24);
 
   ctx.fillStyle = '#cbd5e1';
-  ctx.font = 'bold 24px "Segoe UI", sans-serif';
-  ctx.fillText(b.label.toUpperCase(), 256, 94);
+  ctx.font = 'bold 12px "Segoe UI", sans-serif';
+  ctx.fillText(b.label.toUpperCase(), 128, 47);
 
-  return engine.createTextureFromCanvas(c, true);
+  const tex = engine.createTextureFromCanvas(c, true);
+  signTextureCache.set(cacheKey, tex);
+  return tex;
 }
 
 class CitySceneController {
@@ -192,7 +200,8 @@ class CitySceneController {
   }
 
   addBox(parent, x, y, z, sx, sy, sz, mat, castShadow = true, receiveShadow = true) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+    const mesh = new THREE.Mesh(UNIT_BOX_GEO, mat);
+    mesh.scale.set(sx, sy, sz);
     mesh.position.set(x, y, z);
     mesh.castShadow = castShadow;
     mesh.receiveShadow = receiveShadow;
@@ -335,37 +344,32 @@ class CitySceneController {
       root.add(im);
     }
 
-    // Crosswalks & Traffic Signals
+    // Crosswalks & Traffic Signals (batched via InstancedMesh -> 1 draw call)
+    const zebraTransforms = [];
     const addCrosswalk = (x, y, w, h, orient) => {
       if (orient === 'horizontal') {
         for (let sy = y + 8; sy < y + h - 8; sy += 20) {
-          const m = new THREE.Mesh(new THREE.PlaneGeometry(w, 10), zebraMat);
-          m.rotation.x = -Math.PI / 2;
-          m.position.set(x + w / 2, 0.16, sy + 5);
-          m.receiveShadow = true;
-          root.add(m);
+          zebraTransforms.push({ x: x + w / 2, z: sy + 5, sx: w, sz: 10 });
         }
       } else {
         for (let sx = x + 6; sx < x + w - 6; sx += 16) {
-          const m = new THREE.Mesh(new THREE.PlaneGeometry(8, h), zebraMat);
-          m.rotation.x = -Math.PI / 2;
-          m.position.set(sx + 4, 0.16, y + h / 2);
-          m.receiveShadow = true;
-          root.add(m);
+          zebraTransforms.push({ x: sx + 4, z: y + h / 2, sx: 8, sz: h });
         }
       }
     };
 
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.6 });
+    const poleGeo = new THREE.CylinderGeometry(2.5, 2.5, 52, 8);
+    const bulbGeo = new THREE.SphereGeometry(4.2, 8, 6);
     const addSignal = (x, z, list) => {
       const base = getGroundHeight(x, z);
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 2.5, 52, 8), poleMat);
+      const pole = new THREE.Mesh(poleGeo, poleMat);
       pole.position.set(x, base + 26, z);
       pole.castShadow = true;
       root.add(pole);
-      this.addBox(root, x, base + 52, z, 12, 22, 12, poleMat, true, true);
+      this.addBox(root, x, base + 52, z, 12, 22, 12, poleMat, false, true);
       const bulbMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 1.4 });
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(4.2, 10, 8), bulbMat);
+      const bulb = new THREE.Mesh(bulbGeo, bulbMat);
       bulb.position.set(x, base + 52, z + 5.5);
       root.add(bulb);
       list.push(bulbMat);
@@ -393,6 +397,22 @@ class CitySceneController {
         addSignal(vSt.x - 10, hSt.y - 10, this.nsSignalMats);
         addSignal(vSt.x + vSt.w + 10, hSt.y + hSt.h + 10, this.ewSignalMats);
       }
+    }
+
+    if (zebraTransforms.length) {
+      const zebraGeo = new THREE.PlaneGeometry(1, 1);
+      const zebraIm = new THREE.InstancedMesh(zebraGeo, zebraMat, zebraTransforms.length);
+      zebraIm.receiveShadow = true;
+      const zScale = new THREE.Vector3();
+      const zPos = new THREE.Vector3();
+      zebraTransforms.forEach((z, idx) => {
+        zPos.set(z.x, 0.16, z.z);
+        zScale.set(z.sx, z.sz, 1);
+        mat4Tmp.compose(zPos, qRotX, zScale);
+        zebraIm.setMatrixAt(idx, mat4Tmp);
+      });
+      zebraIm.instanceMatrix.needsUpdate = true;
+      root.add(zebraIm);
     }
 
     // Elite Vintage Meiji/Taisho Cast-Iron & Brass Heritage Streetlamps along Main Streets
@@ -486,96 +506,18 @@ class CitySceneController {
       return false;
     };
 
-    const spawnVintageLamp = (lx, lz, armDir) => {
-      const base = getGroundHeight(lx, lz);
-      const lampGrp = new THREE.Group();
-      lampGrp.position.set(lx, base, lz);
-      if (armDir < 0) lampGrp.rotation.y = Math.PI;
-
-      const ped = new THREE.Mesh(pedGeo, lampIronMat);
-      ped.castShadow = true;
-      ped.receiveShadow = true;
-      lampGrp.add(ped);
-
-      const shaft = new THREE.Mesh(shaftGeo, lampIronMat);
-      shaft.position.y = 39.5;
-      shaft.castShadow = true;
-      lampGrp.add(shaft);
-
-      for (const cy of [18.0, 42.0, 59.5]) {
-        const collar = new THREE.Mesh(collarGeo, lampBrassMat);
-        collar.rotation.x = Math.PI / 2;
-        collar.position.y = cy;
-        lampGrp.add(collar);
-      }
-
-      const topBall = new THREE.Mesh(capBallGeo, lampBrassMat);
-      topBall.position.y = 62.0;
-      const topSpire = new THREE.Mesh(finialGeo, lampBrassMat);
-      topSpire.position.y = 65.2;
-      lampGrp.add(topBall, topSpire);
-
-      const swanArm = new THREE.Mesh(armGeo, lampIronMat);
-      swanArm.castShadow = true;
-      lampGrp.add(swanArm);
-
-      const scroll = new THREE.Mesh(scrollRingGeo, lampBrassMat);
-      scroll.rotation.y = Math.PI / 2;
-      scroll.position.set(0, 62.6, 5.2);
-      lampGrp.add(scroll);
-
-      const lHeadY = 58.6;
-      const lHeadZ = 16.8;
-      const hood = new THREE.Mesh(hoodGeo, lampIronMat);
-      hood.position.set(0, lHeadY + 3.2, lHeadZ);
-      const hoodCrown = new THREE.Mesh(finialGeo, lampBrassMat);
-      hoodCrown.scale.setScalar(0.75);
-      hoodCrown.position.set(0, lHeadY + 9.2, lHeadZ);
-
-      const glassCage = new THREE.Mesh(cageGlassGeo, lanternGlassMat);
-      glassCage.position.set(0, lHeadY, lHeadZ);
-      const innerMantle = new THREE.Mesh(mantleGeo, lampCoreMat);
-      innerMantle.scale.set(0.95, 1.35, 0.95);
-      innerMantle.position.set(0, lHeadY, lHeadZ);
-
-      const baseCap = new THREE.Mesh(cageCapBottomGeo, lampIronMat);
-      baseCap.rotation.x = Math.PI;
-      baseCap.position.set(0, lHeadY - 4.4, lHeadZ);
-      const dropBall = new THREE.Mesh(capBallGeo, lampBrassMat);
-      dropBall.scale.setScalar(0.65);
-      dropBall.position.set(0, lHeadY - 6.0, lHeadZ);
-
-      lampGrp.add(hood, hoodCrown, glassCage, innerMantle, baseCap, dropBall);
-
-      for (let r = 0; r < 6; r++) {
-        const ang = (r * Math.PI) / 3;
-        const rib = new THREE.Mesh(ribGeo, lampIronMat);
-        rib.position.set(Math.sin(ang) * 3.7, lHeadY, lHeadZ + Math.cos(ang) * 3.7);
-        rib.rotation.x = -Math.cos(ang) * 0.21;
-        rib.rotation.z = Math.sin(ang) * 0.21;
-        lampGrp.add(rib);
-      }
-
-      const halo = new THREE.Mesh(groundHaloGeo, lampHaloMat);
-      halo.rotation.x = -Math.PI / 2;
-      halo.position.set(0, 0.24, lHeadZ);
-      lampGrp.add(halo);
-
-      root.add(lampGrp);
-    };
-
+    const lampSpots = [];
     for (const hSt of STREETS) {
       if (hSt.orient !== 'h' || !hSt.isMain) continue;
       const roadMidY = hSt.y + hSt.h * 0.5;
       for (let lx = 240; lx < WORLD_WIDTH - 120; lx += 440) {
         if (isInsideCrossStreet(lx)) continue;
         for (const lz of [hSt.y - 9, hSt.y + hSt.h + 9]) {
-          spawnVintageLamp(lx, lz, lz < roadMidY ? 1 : -1);
+          lampSpots.push([lx, lz, lz < roadMidY ? 1 : -1]);
         }
       }
     }
-
-    // Heritage plaza & district lamps clearly visible from Station Crossing & Yokocho
+    // Heritage plaza & district lamps clearly visible from Station Crossing & Mylapore
     for (const [plx, plz, pdir] of [
       [140, 342, 1],
       [602, 342, 1],
@@ -583,7 +525,87 @@ class CitySceneController {
       [1210, 315, 1],
       [1725, 315, 1]
     ]) {
-      spawnVintageLamp(plx, plz, pdir);
+      lampSpots.push([plx, plz, pdir]);
+    }
+
+    // Batch all vintage lamps via InstancedMeshes (~13 draw calls total instead of ~1,200+)
+    const lampCount = lampSpots.length;
+    if (lampCount > 0) {
+      const lHeadY = 58.6;
+      const lHeadZ = 16.8;
+      const lampParts = [
+        { key: 'ped', geo: pedGeo, mat: lampIronMat, mult: 1, cast: true, recv: true },
+        { key: 'shaft', geo: shaftGeo, mat: lampIronMat, mult: 1, cast: true, recv: false },
+        { key: 'collar', geo: collarGeo, mat: lampBrassMat, mult: 3, cast: false, recv: false },
+        { key: 'capBall', geo: capBallGeo, mat: lampBrassMat, mult: 2, cast: false, recv: false },
+        { key: 'finial', geo: finialGeo, mat: lampBrassMat, mult: 2, cast: false, recv: false },
+        { key: 'arm', geo: armGeo, mat: lampIronMat, mult: 1, cast: true, recv: false },
+        { key: 'scroll', geo: scrollRingGeo, mat: lampBrassMat, mult: 1, cast: false, recv: false },
+        { key: 'hood', geo: hoodGeo, mat: lampIronMat, mult: 1, cast: false, recv: false },
+        { key: 'glass', geo: cageGlassGeo, mat: lanternGlassMat, mult: 1, cast: false, recv: false },
+        { key: 'mantle', geo: mantleGeo, mat: lampCoreMat, mult: 1, cast: false, recv: false },
+        { key: 'baseCap', geo: cageCapBottomGeo, mat: lampIronMat, mult: 1, cast: false, recv: false },
+        { key: 'rib', geo: ribGeo, mat: lampIronMat, mult: 6, cast: false, recv: false },
+        { key: 'halo', geo: groundHaloGeo, mat: lampHaloMat, mult: 1, cast: false, recv: false }
+      ];
+      const partIms = {};
+      for (const p of lampParts) {
+        const im = new THREE.InstancedMesh(p.geo, p.mat, lampCount * p.mult);
+        im.castShadow = p.cast;
+        im.receiveShadow = p.recv;
+        partIms[p.key] = { im, idx: 0 };
+        root.add(im);
+      }
+
+      const grpM = new THREE.Matrix4();
+      const locM = new THREE.Matrix4();
+      const finM = new THREE.Matrix4();
+      const lPos = new THREE.Vector3();
+      const lQuat = new THREE.Quaternion();
+      const lEuler = new THREE.Euler();
+      const lScale = new THREE.Vector3();
+      const pushInst = (key, px, py, pz, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => {
+        lPos.set(px, py, pz);
+        lEuler.set(rx, ry, rz);
+        lQuat.setFromEuler(lEuler);
+        lScale.set(sx, sy, sz);
+        locM.compose(lPos, lQuat, lScale);
+        finM.multiplyMatrices(grpM, locM);
+        const slot = partIms[key];
+        slot.im.setMatrixAt(slot.idx++, finM);
+      };
+
+      for (const [lx, lz, armDir] of lampSpots) {
+        const base = getGroundHeight(lx, lz);
+        lPos.set(lx, base, lz);
+        lEuler.set(0, armDir < 0 ? Math.PI : 0, 0);
+        lQuat.setFromEuler(lEuler);
+        lScale.set(1, 1, 1);
+        grpM.compose(lPos, lQuat, lScale);
+
+        pushInst('ped', 0, 0, 0);
+        pushInst('shaft', 0, 39.5, 0);
+        for (const cy of [18.0, 42.0, 59.5]) pushInst('collar', 0, cy, 0, Math.PI / 2, 0, 0);
+        pushInst('capBall', 0, 62.0, 0);
+        pushInst('finial', 0, 65.2, 0);
+        pushInst('arm', 0, 0, 0);
+        pushInst('scroll', 0, 62.6, 5.2, 0, Math.PI / 2, 0);
+        pushInst('hood', 0, lHeadY + 3.2, lHeadZ);
+        pushInst('finial', 0, lHeadY + 9.2, lHeadZ, 0, 0, 0, 0.75, 0.75, 0.75);
+        pushInst('glass', 0, lHeadY, lHeadZ);
+        pushInst('mantle', 0, lHeadY, lHeadZ, 0, 0, 0, 0.95, 1.35, 0.95);
+        pushInst('baseCap', 0, lHeadY - 4.4, lHeadZ, Math.PI, 0, 0);
+        pushInst('capBall', 0, lHeadY - 6.0, lHeadZ, 0, 0, 0, 0.65, 0.65, 0.65);
+        for (let r = 0; r < 6; r++) {
+          const ang = (r * Math.PI) / 3;
+          pushInst('rib', Math.sin(ang) * 3.7, lHeadY, lHeadZ + Math.cos(ang) * 3.7, -Math.cos(ang) * 0.21, 0, Math.sin(ang) * 0.21);
+        }
+        pushInst('halo', 0, 0.24, lHeadZ, -Math.PI / 2, 0, 0);
+      }
+
+      for (const k in partIms) {
+        partIms[k].im.instanceMatrix.needsUpdate = true;
+      }
     }
 
     // 3. 112 Buildings with PBR Concrete / Wood / Kawara Roofs / Shop Interiors & Reflection Glass
@@ -639,6 +661,33 @@ class CitySceneController {
     });
     glassReflectiveMat.userData = { baseTransparent: true, baseOpacity: 0.42, baseDepthWrite: true };
 
+    const doorFrameMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.7, roughness: 0.3 });
+    doorFrameMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+    const doorMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe0f2fe,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.42,
+      roughness: 0.1,
+      metalness: 0.2,
+      transparent: true,
+      opacity: 0.72
+    });
+    doorMat.userData = { baseTransparent: true, baseOpacity: 0.72, baseDepthWrite: true };
+    this.glowMaterials.push({ mat: doorMat, base: 0.42, minDay: 0.18 });
+
+    // Pooled material caches by type/accent so 112 buildings reuse ~45 materials instead of ~900+
+    const wallMatPool = new Map();
+    const roofMatPool = new Map();
+    const interiorMatPool = new Map();
+    const awnMatPool = new Map();
+    const matMatPool = new Map();
+    const winMatPool = new Map();
+    const signMatPool = new Map();
+    const tmpM4 = new THREE.Matrix4();
+    const tmpPos = new THREE.Vector3();
+    const tmpQuat = new THREE.Quaternion();
+    const tmpScale = new THREE.Vector3();
+
     for (const b of BUILDINGS) {
       if (b.type === 'pond') {
         this.buildKoiPond(root, b);
@@ -654,26 +703,34 @@ class CitySceneController {
       const isWood = b.type === 'izakaya' || b.type === 'machiya' || b.type === 'bookstore' || b.type === 'vegetable' || b.type === 'market' || b.type === 'stall';
       const pbrSet = isWood ? woodSet : concSet;
 
-      const wallMat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(wallColors[b.type] || '#1e293b'),
-        map: pbrSet.map,
-        normalMap: pbrSet.normalMap,
-        normalScale: new THREE.Vector2(0.85, 0.85),
-        roughnessMap: pbrSet.roughnessMap,
-        roughness: isWood ? 0.78 : 0.62,
-        metalness: isWood ? 0.04 : 0.14
-      });
-      wallMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+      let wallMat = wallMatPool.get(b.type);
+      if (!wallMat) {
+        wallMat = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(wallColors[b.type] || '#1e293b'),
+          map: pbrSet.map,
+          normalMap: pbrSet.normalMap,
+          normalScale: new THREE.Vector2(0.85, 0.85),
+          roughnessMap: pbrSet.roughnessMap,
+          roughness: isWood ? 0.78 : 0.62,
+          metalness: isWood ? 0.04 : 0.14
+        });
+        wallMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+        wallMatPool.set(b.type, wallMat);
+      }
       occludeMats.push(wallMat);
 
-      const roofMat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(roofColors[b.type] || '#334155'),
-        map: isWood ? kawaraSet.map : null,
-        normalMap: isWood ? kawaraSet.normalMap : null,
-        roughness: isWood ? 0.55 : 0.42,
-        metalness: isWood ? 0.1 : 0.25
-      });
-      roofMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+      let roofMat = roofMatPool.get(b.type);
+      if (!roofMat) {
+        roofMat = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(roofColors[b.type] || '#334155'),
+          map: isWood ? kawaraSet.map : null,
+          normalMap: isWood ? kawaraSet.normalMap : null,
+          roughness: isWood ? 0.55 : 0.42,
+          metalness: isWood ? 0.1 : 0.25
+        });
+        roofMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+        roofMatPool.set(b.type, roofMat);
+      }
       occludeMats.push(roofMat);
 
       // Plinth
@@ -750,32 +807,42 @@ class CitySceneController {
         }
       }
 
-      // Ground-floor glass storefront + glowing interior shop showcase
-      const interiorTex = buildShopInteriorTexture(b);
-      const interiorMat = new THREE.MeshStandardMaterial({
-        map: interiorTex,
-        emissiveMap: interiorTex,
-        emissive: new THREE.Color(0xffffff),
-        emissiveIntensity: 0.85,
-        roughness: 0.5
-      });
-      interiorMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+      // Ground-floor glass storefront + glowing interior shop showcase (pooled by type:accent)
+      const intKey = `${b.type}:${b.accent || '#38bdf8'}`;
+      let interiorMat = interiorMatPool.get(intKey);
+      if (!interiorMat) {
+        const interiorTex = buildShopInteriorTexture(b);
+        interiorMat = new THREE.MeshStandardMaterial({
+          map: interiorTex,
+          emissiveMap: interiorTex,
+          emissive: new THREE.Color(0xffffff),
+          emissiveIntensity: 0.85,
+          roughness: 0.5
+        });
+        interiorMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+        interiorMatPool.set(intKey, interiorMat);
+        this.glowMaterials.push({ mat: interiorMat, base: 0.85, minDay: 0.3 });
+      }
       occludeMats.push(interiorMat);
-      this.glowMaterials.push({ mat: interiorMat, base: 0.85, minDay: 0.3 });
 
       const shopFrontW = Math.min(b.w * 0.74, b.w - 20);
       if (shopFrontW > 24) {
         this.addBox(bGroup, cx, base + 20, b.y + b.h + 0.35, shopFrontW, 24, 0.8, interiorMat, false, false);
         this.addBox(bGroup, cx, base + 20, b.y + b.h + 1.1, shopFrontW, 24, 0.6, glassReflectiveMat, false, false);
         // Entrance canopy awning
-        const awnMat = new THREE.MeshStandardMaterial({
-          color: new THREE.Color(b.accent || '#38bdf8'),
-          roughness: 0.55,
-          metalness: 0.15
-        });
-        awnMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+        const accentKey = b.accent || '#38bdf8';
+        let awnMat = awnMatPool.get(accentKey);
+        if (!awnMat) {
+          awnMat = new THREE.MeshStandardMaterial({
+            color: new THREE.Color(accentKey),
+            roughness: 0.55,
+            metalness: 0.15
+          });
+          awnMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+          awnMatPool.set(accentKey, awnMat);
+        }
         occludeMats.push(awnMat);
-        const awn = this.addBox(bGroup, cx, base + 34, b.y + b.h + 8, shopFrontW + 10, 3, 14, awnMat, true, false);
+        const awn = this.addBox(bGroup, cx, base + 34, b.y + b.h + 8, shopFrontW + 10, 3, 14, awnMat, false, false);
         awn.rotation.x = 0.22;
       }
 
@@ -783,21 +850,7 @@ class CitySceneController {
       const doorLayout = window.BuildingInteriors ? window.BuildingInteriors.getBuildingLayout(b) : null;
       const doorX = doorLayout ? doorLayout.door.x : cx;
       const doorW = Math.min(34, Math.max(22, b.w * 0.26));
-      const doorMat = new THREE.MeshPhysicalMaterial({
-        color: 0xe0f2fe,
-        emissive: 0x38bdf8,
-        emissiveIntensity: 0.42,
-        roughness: 0.1,
-        metalness: 0.2,
-        transparent: true,
-        opacity: 0.72
-      });
-      doorMat.userData = { baseTransparent: true, baseOpacity: 0.72, baseDepthWrite: true };
-      occludeMats.push(doorMat);
-      this.glowMaterials.push({ mat: doorMat, base: 0.42, minDay: 0.18 });
-      const doorFrameMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.7, roughness: 0.3 });
-      doorFrameMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
-      occludeMats.push(doorFrameMat);
+      occludeMats.push(doorMat, doorFrameMat);
       this.addBox(bGroup, doorX, base + 13, b.y + b.h + 1.45, doorW + 4, 26, 1.4, doorFrameMat, false, false);
       const leafW = (doorW - 1.2) * 0.5;
       const leftDoorPivot = new THREE.Group();
@@ -808,54 +861,79 @@ class CitySceneController {
       this.addBox(rightDoorPivot, -leafW * 0.5, 0, 0, leafW, 23, 0.8, doorMat, false, false);
       bGroup.add(leftDoorPivot, rightDoorPivot);
       this.exteriorDoorPivots.set(b.id, { leftPivot: leftDoorPivot, rightPivot: rightDoorPivot, openUntilMs: 0 });
-      const matMat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(b.accent || '#38bdf8'),
-        emissive: new THREE.Color(b.accent || '#38bdf8'),
-        emissiveIntensity: 0.55,
-        roughness: 0.8
-      });
+      const accentKey2 = b.accent || '#38bdf8';
+      let matMat = matMatPool.get(accentKey2);
+      if (!matMat) {
+        matMat = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(accentKey2),
+          emissive: new THREE.Color(accentKey2),
+          emissiveIntensity: 0.55,
+          roughness: 0.8
+        });
+        matMatPool.set(accentKey2, matMat);
+      }
       this.addBox(bGroup, doorX, base + 0.5, b.y + b.h + 8.5, doorW + 4, 0.7, 11, matMat, false, true);
 
-      // Upper floor reflective lit windows
+      // Upper floor reflective lit windows (batched as 1 InstancedMesh per building)
       const floors = Math.max(1, Math.floor((bh - 34) / 42));
       const winCols = Math.max(2, Math.floor((b.w - 32) / 48));
-      const winMat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(b.type === 'konbini' ? '#bae6fd' : b.type === 'arcade' ? '#e879f9' : '#fed7aa'),
-        emissive: new THREE.Color(b.type === 'arcade' ? '#c084fc' : '#fde68a'),
-        emissiveIntensity: 0.72,
-        roughness: 0.15,
-        metalness: 0.35
-      });
-      winMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+      const winKind = b.type === 'konbini' ? 'konbini' : b.type === 'arcade' ? 'arcade' : 'warm';
+      let winMat = winMatPool.get(winKind);
+      if (!winMat) {
+        winMat = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(winKind === 'konbini' ? '#bae6fd' : winKind === 'arcade' ? '#e879f9' : '#fed7aa'),
+          emissive: new THREE.Color(winKind === 'arcade' ? '#c084fc' : '#fde68a'),
+          emissiveIntensity: 0.72,
+          roughness: 0.15,
+          metalness: 0.35
+        });
+        winMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+        winMatPool.set(winKind, winMat);
+        this.glowMaterials.push({ mat: winMat, base: 0.72, minDay: 0.12 });
+      }
       occludeMats.push(winMat);
-      this.glowMaterials.push({ mat: winMat, base: 0.72, minDay: 0.12 });
 
-      for (let f = 1; f <= floors; f++) {
-        const wy = base + 22 + f * 40;
+      const totalWin = floors * winCols;
+      if (totalWin > 0) {
+        const winIm = new THREE.InstancedMesh(UNIT_BOX_GEO, winMat, totalWin);
+        let wi = 0;
         const winW = 24;
         const step = (b.w - 24) / winCols;
-        for (let col = 0; col < winCols; col++) {
-          const wx = b.x + 12 + step * (col + 0.5);
-          this.addBox(bGroup, wx, wy, b.y + b.h + 0.4, winW, 18, 0.8, winMat, false, false);
+        tmpScale.set(winW, 18, 0.8);
+        for (let f = 1; f <= floors; f++) {
+          const wy = base + 22 + f * 40;
+          for (let col = 0; col < winCols; col++) {
+            const wx = b.x + 12 + step * (col + 0.5);
+            tmpPos.set(wx, wy, b.y + b.h + 0.4);
+            tmpM4.compose(tmpPos, tmpQuat, tmpScale);
+            winIm.setMatrixAt(wi++, tmpM4);
+          }
         }
+        winIm.instanceMatrix.needsUpdate = true;
+        bGroup.add(winIm);
       }
 
-      // Japanese Neon Signboard on front facade
-      const signTex = makeSignTexture(this.engine, b);
-      const signMat = new THREE.MeshStandardMaterial({
-        map: signTex,
-        emissiveMap: signTex,
-        emissive: new THREE.Color(0xffffff),
-        emissiveIntensity: 0.82,
-        roughness: 0.22
-      });
-      signMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+      // Tamil & English Neon Signboard on front facade
+      const signKey = `${b.jp || ''}|${b.label || ''}|${b.accent || '#38bdf8'}`;
+      let signMat = signMatPool.get(signKey);
+      if (!signMat) {
+        const signTex = makeSignTexture(this.engine, b);
+        signMat = new THREE.MeshStandardMaterial({
+          map: signTex,
+          emissiveMap: signTex,
+          emissive: new THREE.Color(0xffffff),
+          emissiveIntensity: 0.82,
+          roughness: 0.22
+        });
+        signMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+        signMatPool.set(signKey, signMat);
+        this.glowMaterials.push({ mat: signMat, base: 0.82, minDay: 0.3 });
+      }
       occludeMats.push(signMat);
-      this.glowMaterials.push({ mat: signMat, base: 0.82, minDay: 0.3 });
 
       const signW = Math.min(b.w - 14, 150);
       const signH = signW * 0.27;
-      this.addBox(bGroup, cx, base + Math.min(bh - 12, 62), b.y + b.h + 2.5, signW, signH, 3.2, signMat, true, false);
+      this.addBox(bGroup, cx, base + Math.min(bh - 12, 62), b.y + b.h + 2.5, signW, signH, 3.2, signMat, false, false);
 
       bGroup.userData.worldBox = new THREE.Box3(
         new THREE.Vector3(b.x, 0, b.y),
@@ -1676,14 +1754,15 @@ class CitySceneController {
       dt
     );
 
-    // Drifting Sakura Petals wrapped around camera window
+    // Drifting Jasmine & Marigold Petals wrapped around camera window (zero per-frame alloc)
     const winW = 2400, winH = 1800;
     const baseOffX = Math.floor((camX - winW * 0.5) / winW) * winW;
     const baseOffZ = Math.floor((camZ - winH * 0.5) / winH) * winH;
-    const m4 = new THREE.Matrix4();
-    const euler = new THREE.Euler();
-    const quat = new THREE.Quaternion();
-    const scale = new THREE.Vector3(1, 1, 1);
+    const m4 = this._pM4 || (this._pM4 = new THREE.Matrix4());
+    const euler = this._pEuler || (this._pEuler = new THREE.Euler());
+    const quat = this._pQuat || (this._pQuat = new THREE.Quaternion());
+    const pos = this._pPos || (this._pPos = new THREE.Vector3());
+    const scale = this._pScale || (this._pScale = new THREE.Vector3(1, 1, 1));
 
     for (let i = 0; i < this.petals.length; i++) {
       const p = this.petals[i];
@@ -1699,7 +1778,8 @@ class CitySceneController {
 
       euler.set(Math.sin(timeSec * 2.2 + p.phase) * 0.8, timeSec * 1.5 + p.phase, Math.cos(timeSec * 1.7 + p.phase) * 0.6);
       quat.setFromEuler(euler);
-      m4.compose(new THREE.Vector3(wx, p.h, wz), quat, scale);
+      pos.set(wx, p.h, wz);
+      m4.compose(pos, quat, scale);
       this.petalInstanced.setMatrixAt(i, m4);
     }
     this.petalInstanced.instanceMatrix.needsUpdate = true;
