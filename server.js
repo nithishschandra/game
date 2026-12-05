@@ -510,7 +510,11 @@ function createGameServer(options = {}) {
       station: { x: 520, y: 520 },
       yokocho: { x: 1320, y: 340 },
       shrine: { x: 330, y: 1185 },
-      arcade: { x: 1450, y: 1170 }
+      arcade: { x: 1450, y: 1170 },
+      anna_arch: { x: 5840, y: 730 },
+      anna_tower: { x: 6454, y: 515 },
+      napier_bridge: { x: 1095, y: 4650 },
+      airport: { x: 3000, y: 4840 }
     };
     const dest = LANDMARKS[msg.district];
     if (!dest) return;

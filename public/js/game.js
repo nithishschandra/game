@@ -153,7 +153,11 @@
     station: { x: 520, y: 520 },
     yokocho: { x: 1320, y: 340 },
     shrine: { x: 330, y: 1185 },
-    arcade: { x: 1450, y: 1170 }
+    arcade: { x: 1450, y: 1170 },
+    anna_arch: { x: 5840, y: 730 },
+    anna_tower: { x: 6454, y: 515 },
+    napier_bridge: { x: 1095, y: 4650 },
+    airport: { x: 3000, y: 4840 }
   };
 
   function resizeCanvas() {
@@ -1806,6 +1810,32 @@
     bctx.fillStyle = 'rgba(34, 197, 94, 0.65)';
     for (const pg of PLAYGROUNDS) {
       bctx.fillRect(pg.x * sx, pg.y * sy, Math.max(2, pg.w * sx), Math.max(2, pg.h * sy));
+    }
+
+    // Extended Water Canals, Bridges, Extension Roads, Airport Runway & Landmarks
+    const WD = window.WorldData;
+    bctx.fillStyle = 'rgba(14, 165, 233, 0.62)';
+    for (const wc of WD.WATER_CHANNELS || []) {
+      bctx.fillRect(wc.x * sx, wc.y * sy, Math.max(2, wc.w * sx), Math.max(2, wc.h * sy));
+    }
+    for (const st of WD.EXTENSION_ROADS || []) {
+      bctx.fillStyle = st.isMain ? 'rgba(250, 204, 21, 0.35)' : 'rgba(51, 65, 85, 0.85)';
+      bctx.fillRect(st.x * sx, st.y * sy, Math.max(1.5, st.w * sx), Math.max(1.5, st.h * sy));
+    }
+    bctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
+    for (const br of WD.BRIDGES || []) {
+      bctx.fillRect(br.x * sx, br.y * sy, Math.max(2, br.w * sx), Math.max(2, br.h * sy));
+    }
+    // Airport Runway & Anna Nagar Tower Park on minimap
+    bctx.fillStyle = 'rgba(34, 197, 94, 0.55)';
+    bctx.fillRect(6180 * sx, 160 * sy, 540 * sx, 470 * sy);
+    bctx.fillStyle = 'rgba(71, 85, 105, 0.9)';
+    bctx.fillRect(1300 * sx, 5400 * sy, 3900 * sx, 310 * sy);
+    bctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
+    bctx.fillRect(1340 * sx, 5545 * sy, 3820 * sx, Math.max(1, 16 * sy));
+    bctx.fillStyle = 'rgba(251, 191, 36, 0.85)';
+    for (const lm of WD.LANDMARKS || []) {
+      bctx.fillRect(lm.x * sx, lm.y * sy, Math.max(2, lm.w * sx), Math.max(2, lm.h * sy));
     }
 
     minimapBgCanvas = bg;

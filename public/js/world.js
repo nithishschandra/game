@@ -194,6 +194,7 @@ class CitySceneController {
     this.activeInteriorKey = '';
     this.interiorStationRings = new Map();
     this.interiorDoorPivots = new Map();
+    this.interiorTrain = null;
     this.exteriorDoorPivots = new Map();
 
     this.buildStaticWorld();
@@ -631,18 +632,18 @@ class CitySceneController {
     this.waterNormalMap = waterSet.normalMap;
 
     const heights = {
-      station: 112, tower: 188, izakaya: 88, karaoke: 158, stall: 58,
-      machiya: 84, shrine: 92, konbini: 76, arcade: 152, bookstore: 112,
-      vegetable: 72, hotel: 186, school: 124, market: 64
+      station: 152, tower: 235, izakaya: 94, karaoke: 168, stall: 62,
+      machiya: 90, shrine: 98, konbini: 82, arcade: 172, bookstore: 118,
+      vegetable: 76, hotel: 220, school: 136, market: 68
     };
     const wallColors = {
-      station: '#253147', tower: '#232056', izakaya: '#3a2520', karaoke: '#261742',
+      station: '#991b1b', tower: '#232056', izakaya: '#3a2520', karaoke: '#261742',
       stall: '#4b2d1b', machiya: '#24352e', shrine: '#fef2f2', konbini: '#e2e8f0',
       arcade: '#1f1636', bookstore: '#382c23', vegetable: '#2c4130', hotel: '#273549',
       school: '#e2e8f0', market: '#3f2e24'
     };
     const roofColors = {
-      station: '#3b4a63', tower: '#3730a3', izakaya: '#4a212e', karaoke: '#4c1d95',
+      station: '#7f1d1d', tower: '#3730a3', izakaya: '#4a212e', karaoke: '#4c1d95',
       stall: '#9a3412', machiya: '#1e4635', shrine: '#991b1b', konbini: '#0e7490',
       arcade: '#5b21b6', bookstore: '#4f3a26', vegetable: '#166534', hotel: '#b45309',
       school: '#0284c7', market: '#991b1b'
@@ -741,7 +742,9 @@ class CitySceneController {
 
       // Roof Architecture
       const roofY = base + 6 + bh;
-      if (b.type === 'shrine') {
+      if (b.type === 'station') {
+        this.buildStationExterior(bGroup, b, base, cx, cz, bh, roofY, roofMat, glassReflectiveMat, occludeMats);
+      } else if (b.type === 'shrine') {
         // Tiered Tamil Nadu Dravidian Temple Gopuram Roof + Golden Kalasams
         const gopGold = new THREE.MeshPhysicalMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.25, metalness: 0.72, roughness: 0.25 });
         const gopCoral = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.55 });
@@ -789,7 +792,15 @@ class CitySceneController {
           crownMat.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
           occludeMats.push(crownMat);
           this.glowMaterials.push({ mat: crownMat, base: 0.9, minDay: 0.15 });
-          this.addBox(bGroup, cx, roofY + 11, cz, b.w * 0.72, 6, b.h * 0.72, crownMat, false, false);
+          // Monumental metropolitan setback penthouse & illuminated spire crown
+          this.addBox(bGroup, cx, roofY + 18, cz, b.w * 0.72, 22, b.h * 0.72, wallMat, true, true);
+          this.addBox(bGroup, cx, roofY + 31, cz, b.w * 0.74, 5, b.h * 0.74, crownMat, false, false);
+          if (b.type === 'tower' || b.type === 'hotel') {
+            this.addBox(bGroup, cx, roofY + 44, cz, b.w * 0.42, 20, b.h * 0.42, wallMat, true, true);
+            const mast = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 2.2, 34, 8), crownMat);
+            mast.position.set(cx, roofY + 70, cz);
+            bGroup.add(mast);
+          }
         }
         if (b.type === 'school') {
           const towerWhite = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.55 });
@@ -937,11 +948,116 @@ class CitySceneController {
 
       bGroup.userData.worldBox = new THREE.Box3(
         new THREE.Vector3(b.x, 0, b.y),
-        new THREE.Vector3(b.x + b.w, roofY + 45, b.y + b.h)
+        new THREE.Vector3(b.x + b.w, roofY + (b.type === 'station' ? 135 : 55), b.y + b.h)
       );
       this.buildingGroups.set(b.id, bGroup);
       root.add(bGroup);
       this.engine.registerOccludable(bGroup, occludeMats);
+    }
+  }
+
+  buildStationExterior(bGroup, b, base, cx, cz, bh, roofY, roofMat, glassReflectiveMat, occludeMats) {
+    // Authentic Indo-Saracenic Chennai Central Red-Brick & Cream Sandstone Architecture
+    const brickMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.68, metalness: 0.06 });
+    const creamMat = new THREE.MeshStandardMaterial({ color: 0xf5e6c8, roughness: 0.55, metalness: 0.08 });
+    const domeCopperMat = new THREE.MeshPhysicalMaterial({ color: 0x0f766e, roughness: 0.35, metalness: 0.55, clearcoat: 0.4 });
+    const goldMat = new THREE.MeshPhysicalMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.22, metalness: 0.8, roughness: 0.22 });
+    const clockFaceMat = new THREE.MeshStandardMaterial({ color: 0xfef9c3, emissive: 0xfef08a, emissiveIntensity: 1.1, roughness: 0.2 });
+    const steelTrussMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.75, roughness: 0.38 });
+    const clockHandsMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4 });
+
+    [brickMat, creamMat, domeCopperMat, goldMat, clockFaceMat, steelTrussMat].forEach((m) => {
+      m.userData = { baseTransparent: false, baseOpacity: 1.0, baseDepthWrite: true };
+      occludeMats.push(m);
+    });
+    this.glowMaterials.push({ mat: clockFaceMat, base: 1.1, minDay: 0.2 });
+
+    // Cream sandstone horizontal belt cornices across front & side facades
+    for (const bandY of [base + 40, base + 84, roofY - 4, roofY + 3]) {
+      this.addBox(bGroup, cx, bandY, cz, b.w + 10, 5, b.h + 10, creamMat, true, true);
+    }
+
+    // Grand Front Arched Veranda Portico along south plaza entrance
+    const porticoW = Math.min(b.w * 0.82, b.w - 30);
+    const porticoD = 26;
+    const porticoZ = b.y + b.h + porticoD * 0.5;
+    this.addBox(bGroup, cx, base + 42, porticoZ, porticoW, 8, porticoD, creamMat, true, true);
+    this.addBox(bGroup, cx, base + 48, porticoZ, porticoW + 6, 6, porticoD + 4, roofMat, true, true);
+    const colCount = Math.max(4, Math.floor(porticoW / 54));
+    for (let i = 0; i <= colCount; i++) {
+      const px = cx - porticoW * 0.46 + (porticoW * 0.92 * i) / colCount;
+      this.addBox(bGroup, px, base + 20, b.y + b.h + porticoD - 4, 8, 40, 8, creamMat, true, true);
+      this.addBox(bGroup, px, base + 4, b.y + b.h + porticoD - 4, 12, 8, 12, brickMat, false, true);
+    }
+
+    // Grand Central Heritage Clock Tower rising over Chennai Central
+    const tw = Math.min(82, b.w * 0.24);
+    const towerZ = b.y + b.h * 0.56;
+    this.addBox(bGroup, cx, roofY + 38, towerZ, tw, 72, tw, brickMat, true, true);
+    this.addBox(bGroup, cx, roofY + 12, towerZ, tw + 8, 7, tw + 8, creamMat, true, true);
+    this.addBox(bGroup, cx, roofY + 72, towerZ, tw + 10, 8, tw + 10, creamMat, true, true);
+
+    // Corner turret buttresses on central clock tower
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        this.addBox(bGroup, cx + sx * tw * 0.48, roofY + 46, towerZ + sz * tw * 0.48, 10, 86, 10, creamMat, true, true);
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(6.5, 14, 8), domeCopperMat);
+        cap.position.set(cx + sx * tw * 0.48, roofY + 95, towerZ + sz * tw * 0.48);
+        bGroup.add(cap);
+      }
+    }
+
+    // Illuminated Circular Station Clock Faces (Front & Back of Clock Tower)
+    for (const faceDir of [1, -1]) {
+      const fz = towerZ + faceDir * (tw * 0.5 + 1.4);
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(18, 18, 3, 24), creamMat);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.set(cx, roofY + 42, fz);
+      const dial = new THREE.Mesh(new THREE.CylinderGeometry(15, 15, 3.6, 24), clockFaceMat);
+      dial.rotation.x = Math.PI / 2;
+      dial.position.set(cx, roofY + 42, fz);
+      bGroup.add(rim, dial);
+      this.addBox(bGroup, cx, roofY + 47, fz + faceDir * 2.0, 1.8, 10, 1.0, clockHandsMat, false, false);
+      this.addBox(bGroup, cx + 4.5, roofY + 42, fz + faceDir * 2.0, 9, 1.8, 1.0, clockHandsMat, false, false);
+    }
+
+    // Indo-Saracenic Octagonal Dome + Golden Finial on Top of Clock Tower
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(tw * 0.34, tw * 0.38, 16, 8), creamMat);
+    neck.position.set(cx, roofY + 84, towerZ);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(tw * 0.36, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62), domeCopperMat);
+    dome.position.set(cx, roofY + 90, towerZ);
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(3.2, 22, 10), goldMat);
+    spire.position.set(cx, roofY + 90 + tw * 0.38 + 8, towerZ);
+    bGroup.add(neck, dome, spire);
+
+    // Twin Flanking Chhatri Dome Towers at West & East ends of facade
+    for (const side of [-1, 1]) {
+      const fx = cx + side * (b.w * 0.38);
+      const fw = Math.min(48, b.w * 0.14);
+      this.addBox(bGroup, fx, roofY + 24, towerZ, fw, 42, fw, brickMat, true, true);
+      this.addBox(bGroup, fx, roofY + 46, towerZ, fw + 6, 5, fw + 6, creamMat, true, true);
+      const sDome = new THREE.Mesh(new THREE.SphereGeometry(fw * 0.42, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.62), domeCopperMat);
+      sDome.position.set(fx, roofY + 48, towerZ);
+      const sPin = new THREE.Mesh(new THREE.ConeGeometry(2.2, 12, 8), goldMat);
+      sPin.position.set(fx, roofY + 48 + fw * 0.42 + 4, towerZ);
+      bGroup.add(sDome, sPin);
+    }
+
+    // Rear Barrel-Vaulted Glass & Steel Railway Train Shed Vault (houses trains running inside)
+    const shedZ = b.y + b.h * 0.25;
+    const shedSpan = b.w - 22;
+    const vaultR = Math.min(38, b.h * 0.22);
+    const vaultGeo = new THREE.CylinderGeometry(vaultR, vaultR, shedSpan, 16, 1, false, 0, Math.PI);
+    const vault = new THREE.Mesh(vaultGeo, glassReflectiveMat);
+    vault.rotation.z = Math.PI / 2;
+    vault.rotation.y = Math.PI / 2;
+    vault.position.set(cx, roofY + 4, shedZ);
+    bGroup.add(vault);
+    for (let ax = -shedSpan * 0.44; ax <= shedSpan * 0.44; ax += shedSpan * 0.22) {
+      const archRib = new THREE.Mesh(new THREE.TorusGeometry(vaultR + 1.2, 1.8, 6, 16, Math.PI), steelTrussMat);
+      archRib.rotation.y = Math.PI / 2;
+      archRib.position.set(cx + ax, roofY + 4, shedZ);
+      bGroup.add(archRib);
     }
   }
 
@@ -1392,6 +1508,7 @@ class CitySceneController {
         dyn.remove(this.activeInteriorGroup);
         this.activeInteriorGroup = null;
       }
+      this.interiorTrain = null;
       this.interiorStationRings.clear();
       this.interiorDoorPivots.clear();
 
@@ -1414,18 +1531,21 @@ class CitySceneController {
           const cx = b.x + b.w * 0.5;
           const cz = b.y + b.h * 0.5;
 
+          const isStation = b.type === 'station';
           const isWarmWood = ['izakaya', 'machiya', 'bookstore', 'shrine', 'hotel', 'stall', 'market', 'vegetable'].includes(b.type);
           const floorColor = fl >= layout.interiorFloors
             ? 0x475569
+            : isStation
+            ? 0xdbe2ea
             : b.type === 'machiya'
             ? 0x4d7c4f
             : isWarmWood
             ? 0x6b4423
             : 0x334155;
-          const floorMat = new THREE.MeshStandardMaterial({ color: floorColor, roughness: 0.68, metalness: 0.08 });
-          const wallMat = new THREE.MeshStandardMaterial({ color: isWarmWood ? 0x3b261d : 0x1e293b, roughness: 0.72 });
-          const partWallMat = new THREE.MeshStandardMaterial({ color: isWarmWood ? 0x5c3d2e : 0x334155, roughness: 0.68 });
-          const trimMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(b.accent || '#38bdf8'), emissive: new THREE.Color(b.accent || '#38bdf8'), emissiveIntensity: 0.35 });
+          const floorMat = new THREE.MeshStandardMaterial({ color: floorColor, roughness: isStation ? 0.38 : 0.68, metalness: isStation ? 0.14 : 0.08 });
+          const wallMat = new THREE.MeshStandardMaterial({ color: isStation ? 0x7f1d1d : isWarmWood ? 0x3b261d : 0x1e293b, roughness: 0.72 });
+          const partWallMat = new THREE.MeshStandardMaterial({ color: isStation ? 0xf5e6c8 : isWarmWood ? 0x5c3d2e : 0x334155, roughness: 0.68 });
+          const trimMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(isStation ? '#fbbf24' : (b.accent || '#38bdf8')), emissive: new THREE.Color(isStation ? '#d97706' : (b.accent || '#38bdf8')), emissiveIntensity: 0.35 });
           const railMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.86, roughness: 0.22 });
           const treadMat = new THREE.MeshStandardMaterial({ color: isWarmWood ? 0x92400e : 0x64748b, roughness: 0.6 });
           const treadGlowMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, emissive: 0xfbbf24, emissiveIntensity: 0.5 });
@@ -1476,13 +1596,25 @@ class CitySceneController {
             }
           }
 
-          // Interior partition walls (carved cleanly with doorway openings)
+          // Interior partition walls (carved cleanly with doorway openings; glazed heritage concourse arches inside stations)
           const partH = flH * 0.72;
+          const glassBarrierMat = isStation
+            ? new THREE.MeshPhysicalMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.34, roughness: 0.1, clearcoat: 0.9 })
+            : null;
           for (const w of layout.walls) {
             if (w.floor > fl) continue;
-            const wy = layout.baseY + w.floor * flH + partH * 0.5;
-            this.addBox(g, w.x + w.w * 0.5, wy, w.y + w.h * 0.5, w.w, partH, w.h, partWallMat, true, true);
-            this.addBox(g, w.x + w.w * 0.5, layout.baseY + w.floor * flH + partH + 0.5, w.y + w.h * 0.5, w.w, 1.0, w.h + 0.6, trimMat, false, false);
+            const fyWall = layout.baseY + w.floor * flH;
+            if (isStation && w.floor === 0) {
+              // Low sandstone concourse counter + clear glass acoustic barrier so Platform 1 & Express Train are visible!
+              const baseH = 9.5;
+              this.addBox(g, w.x + w.w * 0.5, fyWall + baseH * 0.5, w.y + w.h * 0.5, w.w, baseH, w.h, partWallMat, true, true);
+              this.addBox(g, w.x + w.w * 0.5, fyWall + baseH + (partH - baseH) * 0.5, w.y + w.h * 0.5, w.w, partH - baseH, Math.max(1.2, w.h * 0.28), glassBarrierMat, false, false);
+              this.addBox(g, w.x + w.w * 0.5, fyWall + partH + 0.5, w.y + w.h * 0.5, w.w, 1.4, w.h + 1.0, trimMat, false, false);
+            } else {
+              const wy = fyWall + partH * 0.5;
+              this.addBox(g, w.x + w.w * 0.5, wy, w.y + w.h * 0.5, w.w, partH, w.h, partWallMat, true, true);
+              this.addBox(g, w.x + w.w * 0.5, fyWall + partH + 0.5, w.y + w.h * 0.5, w.w, 1.0, w.h + 0.6, trimMat, false, false);
+            }
           }
 
           // Hinged functional interior doors (open/close animation + restricted lock LED indicator)
@@ -1603,11 +1735,33 @@ class CitySceneController {
               const micStand = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.9, 18, 8), railMat);
               micStand.position.set(st.x, sy + 12, st.y - 9);
               g.add(micStand);
+            } else if (st.action === 'collect_keycard' && isStation) {
+              // Authentic UTS Ticket Booking Counter Booth with glass partition & illuminated canopy
+              this.addBox(g, st.x, sy + 5.5, st.y - 13, 38, 11, 10, partWallMat, true, true);
+              this.addBox(g, st.x, sy + 11.4, st.y - 13, 40, 1.2, 11, railMat, false, true);
+              this.addBox(g, st.x, sy + 17.5, st.y - 13, 36, 11, 1.2, new THREE.MeshPhysicalMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.42 }), false, false);
+              this.addBox(g, st.x, sy + 23.5, st.y - 12, 40, 3.2, 11, wallMat, true, false);
+              this.addBox(g, st.x, sy + 23.5, st.y - 6.3, 34, 2.2, 0.8, cabScreen, false, false);
+            } else if (st.action === 'station_ticket') {
+              // Concourse Ticket Window & Automated Smart Card Kiosk
+              this.addBox(g, st.x, sy + 7.5, st.y - 13, 28, 15, 10, wallMat, true, true);
+              this.addBox(g, st.x, sy + 11.5, st.y - 7.8, 22, 6, 0.8, cabScreen, false, false);
+            } else if (st.action === 'brew_matcha' && isStation) {
+              // IRCTC Filter Kaapi & Breakfast Refreshment Counter with Brass Boiler
+              this.addBox(g, st.x, sy + 5.5, st.y - 13, 32, 11, 10, furWood, true, true);
+              this.addBox(g, st.x, sy + 11.4, st.y - 13, 34, 1.2, 11, railMat, false, true);
+              const boiler = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.8, 7, 12), trimMat);
+              boiler.position.set(st.x + 8, sy + 15.5, st.y - 13);
+              g.add(boiler);
             } else {
               // Counter bar / reception desk
               this.addBox(g, st.x, sy + 6, st.y - 13, 22, 11, 9, furWood, true, true);
               this.addBox(g, st.x, sy + 11.8, st.y - 13, 24, 1.2, 10, railMat, false, true);
             }
+          }
+
+          if (isStation) {
+            this.buildStationInteriorDetails(g, b, layout, fl, flH, partH, wallMat, partWallMat, railMat, trimMat);
           }
 
           dyn.add(g);
@@ -1786,6 +1940,235 @@ class CitySceneController {
 
     // Dynamic accident hazard markers
     this.syncAccidentZones(timeSec, accidents);
+
+    // Live Express Train gliding inside Chennai Central Station Platform 1
+    if (this.interiorTrain) {
+      const it = this.interiorTrain;
+      // 18-second station cycle: arrive (0..5s) -> stop & board at Platform 1 (5..12s) -> depart (12..17s) -> reset (17..18s)
+      const cyc = timeSec % 18;
+      let trainCenter;
+      if (cyc < 5) {
+        const u = cyc / 5;
+        const ease = 1 - Math.pow(1 - u, 3); // smooth braking into platform
+        trainCenter = it.westPortalX - 110 + (it.platformCenterX - (it.westPortalX - 110)) * ease;
+      } else if (cyc < 12) {
+        trainCenter = it.platformCenterX;
+      } else if (cyc < 17) {
+        const u = (cyc - 12) / 5;
+        const ease = u * u * u; // smooth departure acceleration
+        trainCenter = it.platformCenterX + (it.eastPortalX + 130 - it.platformCenterX) * ease;
+      } else {
+        trainCenter = it.westPortalX - 140;
+      }
+      for (const car of it.cars) {
+        const cxCar = trainCenter + car.offsetX;
+        car.group.position.x = cxCar;
+        car.group.visible = cxCar >= it.westClipX && cxCar <= it.eastClipX;
+      }
+    }
+  }
+
+  buildStationInteriorDetails(g, b, layout, fl, flH, partH, wallMat, partWallMat, railMat, trimMat) {
+    const baseY = layout.baseY;
+    const cx = b.x + b.w * 0.5;
+    const slateTileMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.42, metalness: 0.12 });
+    const safetyYellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xeab308, emissiveIntensity: 0.35, roughness: 0.5 });
+    const ballastMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.95 });
+    const sleeperMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.85 });
+    const trackSteelMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.92, roughness: 0.2 });
+
+    // Ground Floor: Checkered Concourse Granite Floor, Waiting Benches, Ticket Boards & LIVE Track 1 + Express Train!
+    const tileW = 46;
+    for (let tx = b.x + 28; tx < b.x + b.w - 42; tx += tileW) {
+      for (let tz = b.y + 48; tz < b.y + b.h - 14; tz += 38) {
+        if ((Math.floor(tx / tileW) + Math.floor(tz / 38)) % 2 === 0) {
+          this.addBox(g, tx, baseY + 0.06, tz, 20, 0.12, 18, slateTileMat, false, true);
+        }
+      }
+    }
+
+    // Stainless Steel Waiting Benches in Main South Concourse
+    const benchSeatMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.82, roughness: 0.25 });
+    for (const bx of [b.x + 88, b.x + 150, b.x + b.w - 95]) {
+      if (Math.abs(bx - layout.door.x) < 42) continue;
+      const bz = b.y + b.h - 20;
+      this.addBox(g, bx, baseY + 3.2, bz, 36, 1.4, 9, benchSeatMat, true, true);
+      this.addBox(g, bx, baseY + 7.2, bz + 3.8, 36, 6.2, 1.4, benchSeatMat, true, false);
+      this.addBox(g, bx - 14, baseY + 1.5, bz, 2, 3, 7, wallMat, false, true);
+      this.addBox(g, bx + 14, baseY + 1.5, bz, 2, 3, 7, wallMat, false, true);
+    }
+
+    // Glowing LED Train Arrival / Departure Display Board in Main Concourse
+    if (!this._depBoardTex) {
+      const dc = document.createElement('canvas');
+      dc.width = 256;
+      dc.height = 96;
+      const dctx = dc.getContext('2d');
+      dctx.fillStyle = '#020617';
+      dctx.fillRect(0, 0, 256, 96);
+      dctx.strokeStyle = '#f59e0b';
+      dctx.lineWidth = 4;
+      dctx.strokeRect(2, 2, 252, 92);
+      dctx.fillStyle = '#facc15';
+      dctx.font = 'bold 14px monospace';
+      dctx.fillText('CHENNAI CENTRAL • MAS', 14, 22);
+      dctx.fillStyle = '#38bdf8';
+      dctx.font = 'bold 12px monospace';
+      dctx.fillText('12621 TAMIL NADU EXP  PF1  ARR', 14, 44);
+      dctx.fillStyle = '#4ade80';
+      dctx.fillText('20607 VANDE BHARAT    PF1  ON TIME', 14, 64);
+      dctx.fillStyle = '#fb923c';
+      dctx.fillText('12675 KOVAI EXPRESS   PF2  14:40', 14, 84);
+      this._depBoardTex = this.engine.createTextureFromCanvas(dc, true);
+    }
+    const ledMat = new THREE.MeshStandardMaterial({
+      map: this._depBoardTex,
+      emissiveMap: this._depBoardTex,
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.95
+    });
+    const boardZ = Math.round(b.y + 12 + (b.h - 24) * 0.56);
+    this.addBox(g, cx, baseY + partH + 6.5, boardZ, 68, 12, 2.2, wallMat, false, false);
+    this.addBox(g, cx, baseY + partH + 6.5, boardZ + 1.3, 64, 10, 0.5, ledMat, false, false);
+
+    // Classic Yellow Indian Railways Platform Nameboard ("CHENNAI CENTRAL • சென்னை சென்ட்ரல்")
+    if (!this._pfBoardTex) {
+      const pc = document.createElement('canvas');
+      pc.width = 256;
+      pc.height = 64;
+      const pctx = pc.getContext('2d');
+      pctx.fillStyle = '#facc15';
+      pctx.fillRect(0, 0, 256, 64);
+      pctx.strokeStyle = '#0f172a';
+      pctx.lineWidth = 4;
+      pctx.strokeRect(3, 3, 250, 58);
+      pctx.fillStyle = '#0f172a';
+      pctx.font = 'bold 18px "Segoe UI", "Nirmala UI", sans-serif';
+      pctx.textAlign = 'center';
+      pctx.fillText('சென்னை சென்ட்ரல் • PF 1', 128, 28);
+      pctx.font = 'bold 14px "Segoe UI", sans-serif';
+      pctx.fillText('MGR CHENNAI CENTRAL', 128, 50);
+      this._pfBoardTex = this.engine.createTextureFromCanvas(pc, true);
+    }
+    const pfMat = new THREE.MeshStandardMaterial({
+      map: this._pfBoardTex,
+      emissiveMap: this._pfBoardTex,
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.45
+    });
+    const trackZ = b.y + 22;
+    const trackLeftX = b.x + 16;
+    const trackRightX = b.x + b.w - 46;
+    const trackLen = trackRightX - trackLeftX;
+    const trackMidX = (trackLeftX + trackRightX) * 0.5;
+
+    // Platform 1 Yellow Safety Tactile Strip & Hanging Signboards
+    this.addBox(g, trackMidX, baseY + 0.14, trackZ + 13.5, trackLen, 0.25, 3.0, safetyYellowMat, false, false);
+    for (const sx of [trackLeftX + trackLen * 0.28, trackLeftX + trackLen * 0.72]) {
+      this.addBox(g, sx, baseY + 25, trackZ + 14.5, 42, 9.5, 1.4, pfMat, false, false);
+      this.addBox(g, sx - 16, baseY + 30.5, trackZ + 14.5, 1.0, 4, 1.0, railMat, false, false);
+      this.addBox(g, sx + 16, baseY + 30.5, trackZ + 14.5, 1.0, 4, 1.0, railMat, false, false);
+    }
+
+    // Recessed Railway Track Ballast Bed, Wooden Cross-Ties & Twin Steel Rails
+    this.addBox(g, trackMidX, baseY + 0.12, trackZ, trackLen, 0.25, 19, ballastMat, false, true);
+    for (let rx = trackLeftX + 6; rx < trackRightX - 6; rx += 9) {
+      this.addBox(g, rx, baseY + 0.35, trackZ, 2.4, 0.45, 13.5, sleeperMat, false, true);
+    }
+    this.addBox(g, trackMidX, baseY + 0.75, trackZ - 4.4, trackLen, 0.65, 1.1, trackSteelMat, false, false);
+    this.addBox(g, trackMidX, baseY + 0.75, trackZ + 4.4, trackLen, 0.65, 1.1, trackSteelMat, false, false);
+
+    // Overhead Electric Traction Catenary Gantry & Copper Contact Wire
+    const catY = baseY + 26.5;
+    this.addBox(g, trackMidX, catY, trackZ, trackLen, 0.35, 0.35, trackSteelMat, false, false);
+    for (let gx = trackLeftX + 40; gx < trackRightX - 25; gx += 110) {
+      this.addBox(g, gx, baseY + 13.5, trackZ - 9.5, 2.0, 27, 2.0, railMat, false, false);
+      this.addBox(g, gx, catY + 1.2, trackZ, 2.0, 1.5, 21, railMat, false, false);
+    }
+
+    // Brick Railway Tunnel Portals at West & East ends of Platform 1
+    for (const px of [trackLeftX + 6, trackRightX - 6]) {
+      this.addBox(g, px, baseY + 13, trackZ - 11, 14, 26, 4, wallMat, true, true);
+      this.addBox(g, px, baseY + 13, trackZ + 11, 14, 26, 4, wallMat, true, true);
+      this.addBox(g, px, baseY + 24.5, trackZ, 14, 5, 26, wallMat, true, true);
+      this.addBox(g, px, baseY + 27.2, trackZ, 15, 1.4, 27, partWallMat, false, false);
+    }
+
+    // Detailed 4-Car Vande Bharat / Chennai Express Passenger Train inside Platform 1!
+    const coachBodyMat = new THREE.MeshPhysicalMaterial({ color: 0xf1f5f9, roughness: 0.22, clearcoat: 0.8 });
+    const coachBlueMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.32, metalness: 0.25 });
+    const coachSaffronMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.35 });
+    const coachWinMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfde047, emissiveIntensity: 0.88 });
+    const headlightMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfef9c3, emissiveIntensity: 2.2 });
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.85, roughness: 0.35 });
+
+    const cars = [];
+    const carLen = 54;
+    const carGap = 4;
+    const numCars = 4;
+    for (let c = 0; c < numCars; c++) {
+      const cg = new THREE.Group();
+      const isLeadLoco = c === numCars - 1;
+      const isTailLoco = c === 0;
+      cg.position.set(trackMidX, baseY + 1.0, trackZ);
+
+      // Steel undercarriage & bogie wheelsets sitting directly on rails
+      this.addBox(cg, 0, 1.8, 0, carLen - 2, 1.6, 10.6, wheelMat, true, false);
+      for (const wx of [-17, -11, 11, 17]) {
+        for (const wz of [-4.4, 4.4]) {
+          const wMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 1.0, 10), trackSteelMat);
+          wMesh.rotation.x = Math.PI / 2;
+          wMesh.position.set(wx, 1.2, wz);
+          cg.add(wMesh);
+        }
+      }
+
+      // Sleek passenger coach body with Royal Blue & Saffron Express livery
+      this.addBox(cg, 0, 8.6, 0, carLen, 12.2, 11.4, coachBodyMat, true, false);
+      this.addBox(cg, 0, 5.2, 0, carLen + 0.3, 2.2, 11.6, coachBlueMat, false, false);
+      this.addBox(cg, 0, 13.6, 0, carLen + 0.2, 1.6, 11.6, coachSaffronMat, false, false);
+
+      // Glowing coach windows facing Platform 1 & opposite side
+      for (let w = 0; w < 5; w++) {
+        const wx = -18 + w * 9;
+        this.addBox(cg, wx, 9.6, 5.8, 5.8, 4.4, 0.4, coachWinMat, false, false);
+        this.addBox(cg, wx, 9.6, -5.8, 5.8, 4.4, 0.4, coachWinMat, false, false);
+      }
+
+      // Aerodynamic sloped nose & glowing twin headlights on leading cab
+      if (isLeadLoco) {
+        this.addBox(cg, carLen * 0.5 + 3.2, 6.2, 0, 7.5, 7.6, 10.8, coachBlueMat, true, false);
+        this.addBox(cg, carLen * 0.5 + 1.8, 10.5, 0, 4.2, 4.4, 9.6, coachWinMat, false, false);
+        this.addBox(cg, carLen * 0.5 + 7.1, 4.4, -3.1, 0.7, 1.8, 2.0, headlightMat, false, false);
+        this.addBox(cg, carLen * 0.5 + 7.1, 4.4, 3.1, 0.7, 1.8, 2.0, headlightMat, false, false);
+        // Roof Pantograph reaching up to overhead catenary
+        this.addBox(cg, -6, 16.5, 0, 9, 3.6, 5.5, railMat, false, false);
+        this.addBox(cg, -6, 18.8, 0, 2.0, 0.7, 8.5, trackSteelMat, false, false);
+      } else if (isTailLoco) {
+        this.addBox(cg, -carLen * 0.5 - 3.2, 6.2, 0, 7.5, 7.6, 10.8, coachBlueMat, true, false);
+      }
+
+      g.add(cg);
+      const offsetX = (c - (numCars - 1) * 0.5) * (carLen + carGap);
+      cars.push({ group: cg, offsetX });
+    }
+
+    this.interiorTrain = {
+      cars,
+      platformCenterX: trackMidX,
+      westPortalX: trackLeftX + 12,
+      eastPortalX: trackRightX - 12,
+      westClipX: trackLeftX + 34,
+      eastClipX: trackRightX - 34
+    };
+
+    // Floor 1 Upper Heritage Hallway Archways & Observation Balustrades (when climbing to Floor 1)
+    if (fl >= 1) {
+      const fy1 = baseY + flH;
+      for (const sx of [b.x + 95, cx, b.x + b.w - 95]) {
+        this.addBox(g, sx, fy1 + partH * 0.5, b.y + 12, 10, partH, 8, wallMat, true, true);
+      }
+    }
   }
 }
 
