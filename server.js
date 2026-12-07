@@ -519,6 +519,13 @@ function createGameServer(options = {}) {
       }
     }
 
+    const jumpY = typeof msg.jumpY === 'number' && Number.isFinite(msg.jumpY)
+      ? Math.max(0, Math.min(80, Math.round(msg.jumpY * 10) / 10))
+      : 0;
+    const jumpVel = typeof msg.jumpVel === 'number' && Number.isFinite(msg.jumpVel)
+      ? Math.max(-320, Math.min(200, Math.round(msg.jumpVel)))
+      : 0;
+
     broadcast(
       {
         type: 'player_moved',
@@ -527,6 +534,9 @@ function createGameServer(options = {}) {
         y: Math.round(player.y * 10) / 10,
         dir: player.dir,
         moving: Boolean(msg.moving),
+        sprinting: Boolean(msg.sprinting),
+        jumpY,
+        jumpVel,
         sittingOn: player.sittingOn,
         buildingId: player.buildingId || null,
         floor: player.floor || 0,

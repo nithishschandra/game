@@ -425,7 +425,12 @@
         p.targetX = msg.x;
         p.targetY = msg.y;
         p.dir = msg.dir;
-        p.moving = Boolean(msg.moving);
+        p.netMoving = Boolean(msg.moving);
+        p.netSprinting = Boolean(msg.sprinting);
+        p.moving = p.netMoving;
+        p.sprinting = p.netSprinting;
+        if (typeof msg.jumpY === 'number') p.jumpY = msg.jumpY;
+        if (typeof msg.jumpVel === 'number') p.jumpVel = msg.jumpVel;
         p.sittingOn = msg.sittingOn || null;
         p.buildingId = msg.buildingId || null;
         p.floor = msg.floor || 0;
@@ -435,6 +440,8 @@
           p.x = msg.x;
           p.y = msg.y;
           p.elevation = p.targetElevation;
+          p.jumpY = 0;
+          p.jumpVel = 0;
         }
         break;
       }
@@ -474,7 +481,6 @@
 
       case 'player_emote': {
         activeEmotes.set(msg.id, { emote: msg.emote, startedAt: performance.now() });
-        triggerCharacterGesture(gl3d, msg.id, 'wave', 2.4);
         break;
       }
 
@@ -868,7 +874,15 @@
 
     if (withEffects) {
       addSpeechBubble(msg.senderId, msg.text, msg.channel === 'whisper');
-      triggerCharacterGesture(gl3d, msg.senderId, 'talk', 2.2);
+      const npcSender = msg.isNpc ? npcs.get(msg.senderId) : null;
+      const gestureKind = npcSender
+        ? (npcSender.roleType === 'police'
+            ? 'salute'
+            : (npcSender.roleType === 'vendor' || npcSender.roleType === 'market_vendor' || npcSender.roleType === 'chef')
+            ? 'serve'
+            : 'wave')
+        : 'talk';
+      triggerCharacterGesture(gl3d, msg.senderId, gestureKind, 2.2);
       if (msg.senderId !== selfId) {
         window.GameAudio.playChatPop(msg.channel === 'whisper');
       }
@@ -1494,6 +1508,17 @@
       const me = players.get(selfId);
       if (me && !me.sittingOn && (me.vehicle || 'none') === 'none' && !(me.jumpY > 0.5)) {
         me.jumpVel = 98;
+        me.jumpY = Math.max(me.jumpY || 0, 1.5);
+        sendPacket({
+          type: 'move',
+          x: me.x,
+          y: me.y,
+          dir: me.dir,
+          moving: Boolean(me.moving),
+          sprinting: Boolean(me.sprinting),
+          jumpY: me.jumpY,
+          jumpVel: me.jumpVel
+        });
       }
     }
 
@@ -1791,12 +1816,30 @@
       const transitioned = prevBldg !== (me.buildingId || null) || prevFloor !== (me.floor || 0);
       if (transitioned || nowMs - lastNetMoveSent > 48) {
         lastNetMoveSent = nowMs;
-        sendPacket({ type: 'move', x: me.x, y: me.y, dir: me.dir, moving: true, sprinting });
+        sendPacket({
+          type: 'move',
+          x: me.x,
+          y: me.y,
+          dir: me.dir,
+          moving: true,
+          sprinting,
+          jumpY: me.jumpY || 0,
+          jumpVel: me.jumpVel || 0
+        });
       }
     } else if (me.moving) {
       me.moving = false;
       me.sprinting = false;
-      sendPacket({ type: 'move', x: me.x, y: me.y, dir: me.dir, moving: false, sprinting: false });
+      sendPacket({
+        type: 'move',
+        x: me.x,
+        y: me.y,
+        dir: me.dir,
+        moving: false,
+        sprinting: false,
+        jumpY: me.jumpY || 0,
+        jumpVel: me.jumpVel || 0
+      });
     }
 
     if (isArrested) {
@@ -1804,12 +1847,25 @@
     }
 
     // Jump vertical arc physics
-    if ((me.jumpY || 0) > 0 || (me.jumpVel || 0) > 0) {
+    const wasSelfAirborne = (me.jumpY || 0) > 0.5 || (me.jumpVel || 0) > 0;
+    if (wasSelfAirborne) {
       me.jumpY = (me.jumpY || 0) + (me.jumpVel || 0) * dt;
       me.jumpVel = (me.jumpVel || 0) - 295 * dt;
       if (me.jumpY <= 0) {
         me.jumpY = 0;
         me.jumpVel = 0;
+        if (!isMoving) {
+          sendPacket({
+            type: 'move',
+            x: me.x,
+            y: me.y,
+            dir: me.dir,
+            moving: false,
+            sprinting: false,
+            jumpY: 0,
+            jumpVel: 0
+          });
+        }
       }
     }
 
@@ -1819,13 +1875,23 @@
       const lerp = Math.min(1, dt * 14);
       const dx = p.targetX - p.x;
       const dy = p.targetY - p.y;
-      p.sprinting = Math.hypot(dx, dy) > 22;
+      const remDist = Math.hypot(dx, dy);
+      p.moving = Boolean(p.netMoving) || remDist > 2.0;
+      p.sprinting = p.moving && (Boolean(p.netSprinting) || remDist > 26);
       p.x += dx * lerp;
       p.y += dy * lerp;
       if (typeof p.targetElevation === 'number') {
         p.elevation = (p.elevation ?? p.targetElevation) + (p.targetElevation - (p.elevation ?? p.targetElevation)) * lerp;
       }
-      if (Math.hypot(p.targetX - p.x, p.targetY - p.y) < 1.2) {
+      if ((p.jumpY || 0) > 0 || (p.jumpVel || 0) > 0) {
+        p.jumpY = (p.jumpY || 0) + (p.jumpVel || 0) * dt;
+        p.jumpVel = (p.jumpVel || 0) - 295 * dt;
+        if (p.jumpY <= 0) {
+          p.jumpY = 0;
+          p.jumpVel = 0;
+        }
+      }
+      if (!p.netMoving && remDist < 1.2) {
         p.moving = false;
         p.sprinting = false;
       }

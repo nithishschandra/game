@@ -21,45 +21,6 @@ const MODEL_PATHS = {
   alt: '/assets/models/rpm_template.glb'
 };
 
-const CLIP_PATHS = {
-  m_idle: '/assets/animations/M_Standing_Idle_001.glb',
-  m_idle_look: '/assets/animations/M_Standing_Idle_Variations_001.glb',
-  m_walk: '/assets/animations/M_Walk_001.glb',
-  m_run: '/assets/animations/M_Run_001.glb',
-  m_jump: '/assets/animations/M_Walk_Jump_001.glb',
-  m_talk: '/assets/animations/M_Talking_Variations_001.glb',
-  m_wave: '/assets/animations/M_Standing_Expressions_001.glb',
-  m_dance: '/assets/animations/M_Dances_001.glb',
-
-  f_idle: '/assets/animations/F_Standing_Idle_001.glb',
-  f_idle_look: '/assets/animations/F_Standing_Idle_Variations_001.glb',
-  f_walk: '/assets/animations/F_Walk_002.glb',
-  f_run: '/assets/animations/F_Run_001.glb',
-  f_jump: '/assets/animations/F_Walk_Jump_001.glb',
-  f_talk: '/assets/animations/F_Talking_Variations_001.glb',
-  f_dance: '/assets/animations/F_Dances_001.glb'
-};
-
-function normalizeClipInPlace(clip) {
-  if (!clip) return null;
-  const cloned = clip.clone();
-  for (const track of cloned.tracks) {
-    // Keep vertical hip bob (Y) while stripping horizontal root translation (X/Z)
-    if (track.name === 'Hips.position' || track.name.endsWith('.Hips.position')) {
-      const vals = track.values;
-      if (vals.length >= 3) {
-        const baseX = vals[0];
-        const baseZ = vals[2];
-        for (let i = 0; i < vals.length; i += 3) {
-          vals[i] = baseX;
-          vals[i + 2] = baseZ;
-        }
-      }
-    }
-  }
-  return cloned;
-}
-
 class HumanAssetCache {
   constructor() {
     this.loader = new GLTFLoader();
@@ -91,43 +52,17 @@ class HumanAssetCache {
         console.warn('Model load warning:', key, err);
       });
 
-    const loadClip = (key, url) =>
-      this.loader.loadAsync(url).then((gltf) => {
-        if (gltf.animations && gltf.animations[0]) {
-          this.clips.set(key, normalizeClipInPlace(gltf.animations[0]));
-        }
-      }).catch((err) => {
-        console.warn('Animation load warning:', key, err);
-      });
-
-    // Core high-priority assets load first so characters & preview appear quickly
+    // Core high-priority models load first so characters & preview appear immediately
     Promise.all([
       loadModel('female', MODEL_PATHS.female),
-      loadModel('male', MODEL_PATHS.male),
-      loadClip('f_idle', CLIP_PATHS.f_idle),
-      loadClip('m_idle', CLIP_PATHS.m_idle),
-      loadClip('f_walk', CLIP_PATHS.f_walk),
-      loadClip('m_walk', CLIP_PATHS.m_walk),
-      loadClip('f_run', CLIP_PATHS.f_run),
-      loadClip('m_run', CLIP_PATHS.m_run)
+      loadModel('male', MODEL_PATHS.male)
     ]).then(() => {
       this.coreReady = true;
       for (const cb of this.onReadyCallbacks) cb();
       this.onReadyCallbacks = [];
 
-      // Lazy-load secondary models, look-around idles, jump, talking & dance clips
-      Promise.all([
-        loadModel('alt', MODEL_PATHS.alt),
-        loadClip('f_idle_look', CLIP_PATHS.f_idle_look),
-        loadClip('m_idle_look', CLIP_PATHS.m_idle_look),
-        loadClip('f_jump', CLIP_PATHS.f_jump),
-        loadClip('m_jump', CLIP_PATHS.m_jump),
-        loadClip('f_talk', CLIP_PATHS.f_talk),
-        loadClip('m_talk', CLIP_PATHS.m_talk),
-        loadClip('m_wave', CLIP_PATHS.m_wave),
-        loadClip('f_dance', CLIP_PATHS.f_dance),
-        loadClip('m_dance', CLIP_PATHS.m_dance)
-      ]);
+      // Lazy-load secondary alt model
+      loadModel('alt', MODEL_PATHS.alt);
     });
   }
 
@@ -143,10 +78,7 @@ class HumanAssetCache {
 
   getClip(gender, actionName) {
     const p = gender === 'female' ? 'f_' : 'm_';
-    if (actionName === 'wave' && gender === 'female') {
-      return this.clips.get('f_talk') || this.clips.get('m_wave');
-    }
-    return this.clips.get(p + actionName) || this.clips.get((gender === 'female' ? 'm_' : 'f_') + actionName) || null;
+    return this.clips.get(p + actionName) || null;
   }
 }
 
@@ -326,51 +258,134 @@ function buildWorkProp(c) {
   return g.children.length > 0 ? g : null;
 }
 
-const _aimPosA = new THREE.Vector3();
-const _aimPosB = new THREE.Vector3();
-const _aimCurDir = new THREE.Vector3();
-const _aimTargetDir = new THREE.Vector3();
-const _aimRootQuat = new THREE.Quaternion();
-const _aimBoneQuat = new THREE.Quaternion();
-const _aimParentQuat = new THREE.Quaternion();
-const _aimDeltaQuat = new THREE.Quaternion();
+const _pbX = new THREE.Vector3();
+const _pbY = new THREE.Vector3();
+const _pbZ = new THREE.Vector3();
+const _pbTgtZ = new THREE.Vector3();
+const _pbMat = new THREE.Matrix4();
+const _pbTmq = new THREE.Quaternion();
+const _pbRootQ = new THREE.Quaternion();
+const _pbParentQ = new THREE.Quaternion();
+const _restEuler = new THREE.Euler();
+const _restDeltaQ = new THREE.Quaternion();
 
-function aimBoneToward(modelRoot, bone, childBone, dx, dy, dz) {
-  if (!modelRoot || !bone || !childBone) return;
-  modelRoot.updateMatrixWorld(true);
-  bone.getWorldPosition(_aimPosA);
-  childBone.getWorldPosition(_aimPosB);
-  _aimCurDir.subVectors(_aimPosB, _aimPosA);
-  if (_aimCurDir.lengthSq() < 1e-8) return;
-  _aimCurDir.normalize();
+function poseBoneModelSpace(modelRoot, bone, tyX, tyY, tyZ, tzX, tzY, tzZ) {
+  if (!modelRoot || !bone || !bone.parent) return;
+  _pbY.set(tyX, tyY, tyZ);
+  if (_pbY.lengthSq() < 1e-8) return;
+  _pbY.normalize();
 
-  _aimTargetDir.set(dx, dy, dz).normalize();
-  modelRoot.getWorldQuaternion(_aimRootQuat);
-  _aimTargetDir.applyQuaternion(_aimRootQuat);
+  _pbTgtZ.set(tzX, tzY, tzZ);
+  _pbX.crossVectors(_pbY, _pbTgtZ);
+  if (_pbX.lengthSq() < 1e-6) {
+    _pbTgtZ.set(0, 0, 1);
+    _pbX.crossVectors(_pbY, _pbTgtZ);
+    if (_pbX.lengthSq() < 1e-6) {
+      _pbTgtZ.set(1, 0, 0);
+      _pbX.crossVectors(_pbY, _pbTgtZ);
+    }
+  }
+  _pbX.normalize();
+  _pbZ.crossVectors(_pbX, _pbY).normalize();
 
-  _aimDeltaQuat.setFromUnitVectors(_aimCurDir, _aimTargetDir);
-  bone.getWorldQuaternion(_aimBoneQuat);
-  bone.parent.getWorldQuaternion(_aimParentQuat);
-  _aimBoneQuat.premultiply(_aimDeltaQuat);
-  bone.quaternion.copy(_aimParentQuat.invert().multiply(_aimBoneQuat));
-  modelRoot.updateMatrixWorld(true);
+  _pbMat.makeBasis(_pbX, _pbY, _pbZ);
+  _pbTmq.setFromRotationMatrix(_pbMat);
+
+  modelRoot.getWorldQuaternion(_pbRootQ);
+  bone.parent.getWorldQuaternion(_pbParentQ);
+  _pbParentQ.premultiply(_pbRootQ.invert());
+  bone.quaternion.copy(_pbParentQ.invert().multiply(_pbTmq));
+  bone.updateMatrixWorld(true);
 }
 
-function voxelBeatWave(phase, stepsPerHalf = 5) {
-  const stepUnit = Math.PI / stepsPerHalf;
-  const qPhase = Math.round(phase / stepUnit) * stepUnit;
-  const blended = phase * 0.24 + qPhase * 0.76;
-  return Math.tanh(Math.sin(blended) * 2.2) / Math.tanh(2.2);
+function poseArmChain(modelRoot, armBone, foreBone, handBone, sideSign, armDir, foreDir) {
+  // sideSign: +1 = Left (+X), -1 = Right (-X)
+  const ax = armDir[0], ay = armDir[1], az = armDir[2];
+  const armLen = Math.hypot(ax, ay, az) || 1;
+  const nx = ax / armLen;
+  const lat = Math.max(0, Math.min(1, (Math.abs(nx) - 0.55) / 0.4));
+  const pzX = -sideSign * (1 - lat);
+  const pzY = -lat * 0.95;
+  const pzZ = lat * 0.25;
+
+  if (armBone) {
+    poseBoneModelSpace(modelRoot, armBone, ax, ay, az, pzX, pzY, pzZ);
+  }
+
+  const fx = foreDir[0], fy = foreDir[1], fz = foreDir[2];
+  const fLen = Math.hypot(fx, fy, fz) || 1;
+  const fnx = fx / fLen;
+  const flat = Math.max(0, Math.min(1, (Math.abs(fnx) - 0.55) / 0.4));
+  const fpzX = -sideSign * (1 - flat);
+  const fpzY = -flat * 0.95;
+  const fpzZ = flat * 0.25;
+
+  if (foreBone) {
+    poseBoneModelSpace(modelRoot, foreBone, fx, fy, fz, fpzX, fpzY, fpzZ);
+  }
+  if (handBone) {
+    poseBoneModelSpace(modelRoot, handBone, fx, fy, fz, fpzX, fpzY, fpzZ);
+  }
+}
+
+function poseLegChain(modelRoot, upLegBone, legBone, footBone, upDir, shinDir, footPitch = 0) {
+  const uz = upDir[2];
+  const uLen = Math.hypot(upDir[0], upDir[1], uz) || 1;
+  const nuz = uz / uLen;
+  const uFwd = Math.max(0, Math.min(1, (nuz - 0.55) / 0.4));
+  const uPoleY = uFwd;
+  const uPoleZ = 1 - uFwd * 0.85;
+
+  if (upLegBone) {
+    poseBoneModelSpace(modelRoot, upLegBone, upDir[0], upDir[1], uz, 0, uPoleY, uPoleZ);
+  }
+
+  const sz = shinDir[2];
+  const sLen = Math.hypot(shinDir[0], shinDir[1], sz) || 1;
+  const nsz = sz / sLen;
+  const sBack = Math.max(0, Math.min(1, (-nsz - 0.55) / 0.4));
+  const sFwd = Math.max(0, Math.min(1, (nsz - 0.55) / 0.4));
+  const sPoleY = sFwd - sBack;
+  const sPoleZ = Math.max(0.15, 1 - Math.max(sFwd, sBack) * 0.85);
+
+  if (legBone) {
+    poseBoneModelSpace(modelRoot, legBone, shinDir[0], shinDir[1], sz, 0, sPoleY, sPoleZ);
+  }
+  if (footBone) {
+    const fy = -0.57 + footPitch * 0.55;
+    const fz = 0.82;
+    poseBoneModelSpace(modelRoot, footBone, shinDir[0] * 0.3, fy, fz, 0, 0.82, 0.57);
+  }
+}
+
+function setBoneRestEuler(bone, restQuat, rx, ry, rz) {
+  if (!bone || !restQuat) return;
+  _restEuler.set(rx, ry, rz, 'YXZ');
+  _restDeltaQ.setFromEuler(_restEuler);
+  bone.quaternion.copy(restQuat).multiply(_restDeltaQ);
+}
+
+function stylizedWave(phase, sharpness = 1.75) {
+  return Math.tanh(Math.sin(phase) * sharpness) / Math.tanh(sharpness);
+}
+
+function clamp01(v) {
+  return Math.max(0, Math.min(1, v));
 }
 
 function getSeatPoseProfile(seatId, ageRatio = 1.0) {
   const id = String(seatId || '');
-  // Bench seat top surface is base + 17.0 (world.js:1278); stool cushion top is base + 21.5
+  // Outdoor stools (world.js:1271) cushion top is base + 21.5
+  if (id.startsWith('stool') || id.includes('stool')) {
+    return { pelvisY: 21.4 * (0.9 + 0.1 * ageRatio), forwardOff: 0.6, approachOff: 5.5 };
+  }
+  // Outdoor benches (world.js:1278) seat top is base + 17.0
   if (id.startsWith('bench')) {
     return { pelvisY: 17.6 * (0.9 + 0.1 * ageRatio), forwardOff: 1.8, approachOff: 6.5 };
   }
-  if (id.startsWith('seat')) {
-    return { pelvisY: 21.4 * (0.9 + 0.1 * ageRatio), forwardOff: 0.6, approachOff: 5.5 };
+  // Interior sofas/chairs/rooftop benches (world.js:1745-1750) top is sy + 7.5..8.0
+  if (id.includes('roof_bench') || id.endsWith('_seat') || id.startsWith('seat')) {
+    return { pelvisY: 8.8 * (0.88 + 0.12 * ageRatio), forwardOff: 0.9, approachOff: 5.5 };
   }
   return { pelvisY: 12.2 * (0.88 + 0.12 * ageRatio), forwardOff: 1.2, approachOff: 5.5 };
 }
@@ -440,6 +455,8 @@ class CharacterRigInstance {
     this.currentActionKey = '';
     this.modelGroup = null;
     this.bones = {};
+    this.restQuats = {};
+    this.restPos = {};
     this.morphMeshes = [];
     this.shadowMeshes = [];
     this.lastCastShadow = true;
@@ -449,6 +466,8 @@ class CharacterRigInstance {
     this.animState = 'idle';
     this.moveBlend = 0;
     this.sprintBlend = 0;
+    this.airBlend = 0;
+    this.emoteBlend = 0;
     this.sitPhase = 'none'; // 'none' | 'approach' | 'sit_down' | 'seated' | 'stand_up'
     this.sitProgress = 0;
     this.sitBlend = 0;
@@ -458,13 +477,14 @@ class CharacterRigInstance {
     this.visZ = c.y || 0;
     this.visInitialized = false;
     this.blinkTimer = 1.5 + Math.random() * 3.5;
-    this.idleLookTimer = 1.8 + (this.roleSeed % 5) * 0.5;
+    this.idleLookTimer = 1.6 + (this.roleSeed % 5) * 0.45;
     this.lookHoldUntil = 0;
     this.lookTargetYaw = 0;
     this.lookTargetPitch = 0;
     this.lookYaw = 0;
     this.lookPitch = 0;
     this.stepPhase = Math.random() * Math.PI * 2;
+    this.prevJumpY = 0;
     this.wasAirborne = false;
     this.landingSquash = 0;
     this.lastPuffPhase = 0;
@@ -535,6 +555,8 @@ class CharacterRigInstance {
       this.actions = {};
       this.currentActionKey = '';
       this.bones = {};
+      this.restQuats = {};
+      this.restPos = {};
       this.morphMeshes = [];
       this.shadowMeshes = [];
     }
@@ -550,6 +572,8 @@ class CharacterRigInstance {
     model.traverse((obj) => {
       if (obj.isBone) {
         this.bones[obj.name] = obj;
+        this.restQuats[obj.name] = obj.quaternion.clone();
+        this.restPos[obj.name] = obj.position.clone();
       }
       if (!obj.isMesh) return;
       obj.castShadow = true;
@@ -639,48 +663,31 @@ class CharacterRigInstance {
 
     this.avatarHolder.add(model);
     this.modelGroup = model;
-    this.mixer = new THREE.AnimationMixer(model);
-
-    // Pre-bind available clips
-    this.syncActions(gender);
+    this.mixer = null;
   }
 
-  syncActions(gender) {
-    if (!this.mixer) return;
-    for (const key of ['idle', 'idle_look', 'walk', 'run', 'jump', 'talk', 'wave', 'dance']) {
-      if (!this.actions[key]) {
-        const clip = humanAssets.getClip(gender, key);
-        if (clip) {
-          this.actions[key] = this.mixer.clipAction(clip);
-        }
-      }
+  resetSkeletonToRest() {
+    for (const name of [
+      'Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head',
+      'LeftShoulder', 'RightShoulder',
+      'LeftArm', 'LeftForeArm', 'LeftHand',
+      'RightArm', 'RightForeArm', 'RightHand',
+      'LeftUpLeg', 'LeftLeg', 'LeftFoot',
+      'RightUpLeg', 'RightLeg', 'RightFoot'
+    ]) {
+      const b = this.bones[name];
+      if (!b) continue;
+      if (this.restQuats[name]) b.quaternion.copy(this.restQuats[name]);
+      if (this.restPos[name]) b.position.copy(this.restPos[name]);
     }
   }
 
-  fadeTo(key, fadeDur = 0.22, timeScale = 1.0, loopOnce = false) {
-    const next = this.actions[key];
-    if (!next) return false;
-    if (this.currentActionKey === key) {
-      next.setEffectiveTimeScale(timeScale);
-      return true;
-    }
+  syncActions() {
+    // Procedural animation state machine drives skeleton directly without GLB clip fighting.
+  }
 
-    const prev = this.actions[this.currentActionKey];
-    next.enabled = true;
-    next.setEffectiveTimeScale(timeScale);
-    next.setEffectiveWeight(1.0);
-    if (loopOnce) {
-      next.setLoop(THREE.LoopOnce, 1);
-      next.clampWhenFinished = true;
-    } else {
-      next.setLoop(THREE.LoopRepeat, Infinity);
-    }
-    next.reset().play();
-    if (prev && prev !== next) {
-      prev.crossFadeTo(next, fadeDur, true);
-    }
-    this.currentActionKey = key;
-    return true;
+  fadeTo() {
+    return false;
   }
 
   update(c, dt, timeSec, isSelf, isSelected, distToCam, groundY, activeEmote, opts = {}) {
@@ -927,43 +934,14 @@ class CharacterRigInstance {
       this.avatarHolder.rotation.set(0, 0, 0);
     }
 
-    // Keep clean neutral standing clip on mixer so our Animation State Machine drives crisp deterministic poses
-    const isApproachingSeat = this.sitPhase === 'approach';
-    const effMoving = !isCar && !isBike && ((Boolean(c.moving) && this.sitBlend < 0.2) || isApproachingSeat);
-    const isAirborne = (c.jumpY || 0) > 1.0 && !isSitting && desiredVehicle === 'none';
-    if (!isAirborne && this.wasAirborne) {
-      this.landingSquash = 1.0;
-    }
-    this.wasAirborne = isAirborne;
-    this.landingSquash = Math.max(0, this.landingSquash - dt * 6.0);
-
-    const isEmotingDance = activeEmote && (timeSec * 1000 - activeEmote.startedAtMs < 2400) &&
-      (activeEmote.emote === 'music' || activeEmote.emote === 'sakura' || activeEmote.emote === 'laugh');
-    const isEmotingWave = !isEmotingDance && activeEmote && (timeSec * 1000 - activeEmote.startedAtMs < 2400);
-    const isGestureActive = timeSec < this.gestureUntil;
-    const isTalking = Boolean(c.typing) || (isGestureActive && this.gestureType === 'talk');
-
-    this.fadeTo('idle', 0.16, 1.0, false);
-
-    // LOD Mixer Update
-    if (this.mixer) {
-      const wantShadow = !isPreview && (isSelf || distToCam < 480);
-      if (this.lastCastShadow !== wantShadow) {
-        this.lastCastShadow = wantShadow;
-        for (const m of this.shadowMeshes) m.castShadow = wantShadow;
-      }
-      if (isPreview || isSelf || distToCam < 820) {
-        this.mixer.update(dt);
-      } else {
-        this.lodAccumulator += dt;
-        if (this.lodAccumulator >= 0.05) {
-          this.mixer.update(this.lodAccumulator);
-          this.lodAccumulator = 0;
-        }
-      }
+    // Shadow LOD
+    const wantShadow = !isPreview && (isSelf || distToCam < 480);
+    if (this.lastCastShadow !== wantShadow) {
+      this.lastCastShadow = wantShadow;
+      for (const m of this.shadowMeshes) m.castShadow = wantShadow;
     }
 
-    // Update 3D Voxel Particle Puffs (subtle footstep dust, jump bursts & emote sparkles)
+    // Update 3D Voxel Particle Puffs (footstep dust, jump bursts & emote sparkles)
     for (const p of this.voxelPuffs) {
       if (p.life > 0) {
         p.life -= dt;
@@ -983,148 +961,210 @@ class CharacterRigInstance {
       }
     }
 
-    // Smooth transition weights between Idle <-> Walk <-> Run
-    this.moveBlend += ((effMoving ? 1 : 0) - this.moveBlend) * Math.min(1, dt * 11);
-    this.sprintBlend += ((effMoving && c.sprinting ? 1 : 0) - this.sprintBlend) * Math.min(1, dt * 9);
+    // State Machine Evaluation
+    const isApproachingSeat = this.sitPhase === 'approach';
+    const effMoving = !isCar && !isBike && ((Boolean(c.moving) && this.sitBlend < 0.25) || isApproachingSeat);
+    const curJumpY = c.jumpY || 0;
+    const isAirborne = curJumpY > 1.0 && !isSitting && desiredVehicle === 'none';
+    const rawJumpVel = typeof c.jumpVel === 'number'
+      ? c.jumpVel
+      : (curJumpY - this.prevJumpY) / Math.max(dt, 0.008);
+    this.prevJumpY = curJumpY;
+
+    if (!isAirborne && this.wasAirborne) {
+      this.landingSquash = 1.0;
+    }
+    this.wasAirborne = isAirborne;
+    this.landingSquash = Math.max(0, this.landingSquash - dt * 3.8);
+
+    const nowMs = performance.now();
+    const nowSec = nowMs / 1000;
+    const emoteStartMs = activeEmote ? (activeEmote.startedAt ?? activeEmote.startedAtMs ?? 0) : 0;
+    const emoteActive = Boolean(activeEmote && (nowMs - emoteStartMs < 2400));
+    const isEmotingDance = emoteActive && (activeEmote.emote === 'music' || activeEmote.emote === 'sakura' || activeEmote.emote === 'laugh');
+    const isEmotingCheer = emoteActive && (activeEmote.emote === 'heart' || activeEmote.emote === 'sparkle');
+    const isEmotingSnack = emoteActive && (activeEmote.emote === 'ramen' || activeEmote.emote === 'tea');
+    const isEmotingWave = emoteActive && activeEmote.emote === 'wave';
+
+    const isGestureActive = nowSec < this.gestureUntil;
+    const isGestureSalute = isGestureActive && this.gestureType === 'salute';
+    const isGestureServe = isGestureActive && this.gestureType === 'serve';
+    const isGestureWave = isGestureActive && this.gestureType === 'wave';
+    const isGestureDance = isGestureActive && this.gestureType === 'dance';
+    const isTalking = Boolean(c.typing) || (isGestureActive && this.gestureType === 'talk');
+
+    const anyEmoteOrGesture = !effMoving && !isAirborne && (
+      isEmotingDance || isEmotingCheer || isEmotingSnack || isEmotingWave ||
+      isGestureSalute || isGestureServe || isGestureWave || isGestureDance || isTalking
+    );
+
+    // Smooth crossfade weights
+    this.moveBlend += ((effMoving ? 1 : 0) - this.moveBlend) * Math.min(1, dt * 12);
+    this.sprintBlend += ((effMoving && c.sprinting ? 1 : 0) - this.sprintBlend) * Math.min(1, dt * 10);
+    this.airBlend += ((isAirborne ? 1 : 0) - this.airBlend) * Math.min(1, dt * (isAirborne ? 18 : 14));
+    this.emoteBlend += ((anyEmoteOrGesture ? 1 : 0) - this.emoteBlend) * Math.min(1, dt * 11);
 
     if (isCar) this.animState = 'drive_car';
     else if (isBike) this.animState = 'ride_bike';
     else if (this.sitPhase !== 'none') this.animState = this.sitPhase;
-    else if (isAirborne) this.animState = 'jump_air';
+    else if (isAirborne) this.animState = rawJumpVel >= 0 ? 'jump_ascend' : 'jump_fall';
+    else if (this.landingSquash > 0.15) this.animState = 'land';
     else if (effMoving) this.animState = c.sprinting ? 'run' : 'walk';
-    else if (isEmotingDance) this.animState = 'dance';
-    else if (isEmotingWave || (isGestureActive && this.gestureType === 'wave')) this.animState = 'wave';
+    else if (isEmotingDance || isGestureDance) this.animState = 'dance';
+    else if (isEmotingWave || isGestureWave) this.animState = 'wave';
+    else if (isEmotingCheer) this.animState = 'cheer';
+    else if (isEmotingSnack) this.animState = 'snack';
+    else if (isGestureSalute) this.animState = 'salute';
+    else if (isGestureServe) this.animState = 'serve';
     else if (isTalking) this.animState = 'talk';
     else this.animState = 'idle';
 
-    // Animation State Execution (Minecraft-inspired Stylized Kinetic Identity with smooth Sit/Stand/Move/Jump blending)
-    if (!isCar && !isBike && this.modelGroup && (isPreview || isSelf || distToCam < 820)) {
+    // Advance stride phase consistently regardless of LOD
+    if (effMoving) {
+      const rate = 8.2 + this.sprintBlend * 4.8 + (c.ageGroup === 'kid' ? 1.2 : 0);
+      this.stepPhase += dt * rate;
+      if (isPreview || isSelf || distToCam < 600) {
+        const curStepBucket = Math.floor(this.stepPhase / Math.PI);
+        if (curStepBucket !== this.lastPuffPhase && this.sitBlend < 0.2 && !isAirborne) {
+          this.lastPuffPhase = curStepBucket;
+          const sideOff = curStepBucket % 2 === 0 ? 3.8 : -3.8;
+          this.spawnVoxelPuff(sideOff, 1.8, -4.0, (Math.random() - 0.5) * 12, 12 + Math.random() * 8, -14, 0.36);
+        }
+      }
+    } else if (this.moveBlend < 0.03) {
+      this.stepPhase = 0;
+    }
+
+    // Throttle pose updates for very distant characters (>= 820) instead of freezing them
+    let skipPoseForLod = false;
+    if (!isPreview && !isSelf && distToCam >= 820) {
+      this.lodAccumulator += dt;
+      if (this.lodAccumulator < 0.066) {
+        skipPoseForLod = true;
+      } else {
+        this.lodAccumulator = 0;
+      }
+    }
+
+    if (!skipPoseForLod && this.modelGroup) {
+      this.resetSkeletonToRest();
+
       const hasLegs = Boolean(this.bones.LeftUpLeg && this.bones.LeftLeg && this.bones.RightUpLeg && this.bones.RightLeg);
       const hasArms = Boolean(this.bones.LeftArm && this.bones.LeftForeArm && this.bones.RightArm && this.bones.RightForeArm);
       const phaseOffset = (this.roleSeed % 17) * 0.37;
       const tLocal = timeSec + phaseOffset;
 
-      if (effMoving) {
-        const rate = 8.4 + this.sprintBlend * 4.8 + (c.ageGroup === 'kid' ? 1.4 : 0);
-        this.stepPhase += dt * rate;
-        const curStepBucket = Math.floor(this.stepPhase / Math.PI);
-        if (curStepBucket !== this.lastPuffPhase && this.sitBlend < 0.2) {
-          this.lastPuffPhase = curStepBucket;
-          const sideOff = curStepBucket % 2 === 0 ? 3.8 : -3.8;
-          this.spawnVoxelPuff(sideOff, 1.8, -4.0, (Math.random() - 0.5) * 12, 12 + Math.random() * 8, -14, 0.38);
-        }
-      } else if (this.moveBlend < 0.04) {
-        this.stepPhase = 0;
-      }
-
-      // Curious Head-Snap Look-Around (both when Idle and gently when Seated)
-      if (!effMoving && !isEmotingDance && !isEmotingWave && !isAirborne) {
-        this.idleLookTimer -= dt;
-        if (this.idleLookTimer <= 0) {
-          this.lookHoldUntil = timeSec + 1.35;
-          this.idleLookTimer = 1.65 + Math.random() * 1.5;
-          const maxYaw = this.sitBlend > 0.5 ? 0.55 : 0.72;
-          this.lookTargetYaw = (Math.random() > 0.5 ? 1 : -1) * (0.32 + Math.random() * maxYaw * 0.58);
-          this.lookTargetPitch = (Math.random() - 0.5) * 0.28;
-        }
-        if (timeSec > this.lookHoldUntil) {
+      if (!isCar && !isBike) {
+        // Snappy Minecraft-style curiosity head-turns when Idle or Seated
+        if (!effMoving && !isEmotingDance && !isGestureDance && !isAirborne && !isGestureSalute) {
+          this.idleLookTimer -= dt;
+          if (this.idleLookTimer <= 0) {
+            this.lookHoldUntil = timeSec + 1.3;
+            this.idleLookTimer = 1.65 + Math.random() * 1.6;
+            const maxYaw = this.sitBlend > 0.5 ? 0.52 : 0.68;
+            this.lookTargetYaw = (Math.random() > 0.5 ? 1 : -1) * (0.28 + Math.random() * maxYaw * 0.62);
+            this.lookTargetPitch = (Math.random() - 0.5) * 0.24;
+          }
+          if (timeSec > this.lookHoldUntil) {
+            this.lookTargetYaw = 0;
+            this.lookTargetPitch = 0;
+          }
+        } else {
           this.lookTargetYaw = 0;
           this.lookTargetPitch = 0;
         }
-      } else {
-        this.lookTargetYaw = 0;
-        this.lookTargetPitch = 0;
-      }
-      const headSnapRate = Math.min(1, dt * 16);
-      this.lookYaw += (this.lookTargetYaw - this.lookYaw) * headSnapRate;
-      this.lookPitch += (this.lookTargetPitch - this.lookPitch) * headSnapRate;
-      if (this.bones.Neck) {
-        this.bones.Neck.rotation.y += this.lookYaw * 0.45;
-        this.bones.Neck.rotation.x += this.lookPitch * 0.4;
-      }
-      if (this.bones.Head) {
-        this.bones.Head.rotation.y += this.lookYaw * 0.65;
-        this.bones.Head.rotation.x += this.lookPitch * 0.6;
-      }
+        const headSnapRate = Math.min(1, dt * 15);
+        this.lookYaw += (this.lookTargetYaw - this.lookYaw) * headSnapRate;
+        this.lookPitch += (this.lookTargetPitch - this.lookPitch) * headSnapRate;
 
-      // Default standing/idle vectors with bold Minecraft-inspired stance & role variations
-      const isKid = c.ageGroup === 'kid';
-      const isVendor = c.roleType === 'market_vendor' || c.roleType === 'vendor' || c.roleType === 'chef';
-      const isPolice = c.roleType === 'police';
-      const idleWave = voxelBeatWave(tLocal * (isKid ? 4.6 : 3.6), 6);
-      const weightShift = Math.sin(tLocal * 1.45);
-      const armSpread = isPolice ? 0.44 : isKid ? 0.62 : 0.54;
-      const idleForeZ = isVendor ? 0.88 : isPolice ? 0.68 : 0.82;
+        // Role & age personality parameters for Idle
+        const isKid = c.ageGroup === 'kid';
+        const isVendor = c.roleType === 'market_vendor' || c.roleType === 'vendor' || c.roleType === 'chef';
+        const isPolice = c.roleType === 'police';
+        const isSweeping = Boolean(c.isNpc && !effMoving && c.workAction === 'sweep');
+        const isRepairing = Boolean(c.isNpc && !effMoving && c.workAction === 'repair');
 
-      let lUpLeg = [0.15, -0.97, 0.14];
-      let lShin = [0.14, -0.99, 0.04];
-      let rUpLeg = [-0.15, -0.97, -0.10];
-      let rShin = [-0.14, -0.99, -0.05];
+        const idleFreq = isKid ? 4.2 : 3.1;
+        const idleWave = stylizedWave(tLocal * idleFreq, 1.55);
+        const weightShift = Math.sin(tLocal * 1.35);
+        const armFlare = isPolice ? 0.28 : isKid ? 0.44 : 0.36;
+        const idleForeFwd = isVendor ? 0.62 : isPolice ? 0.36 : 0.48;
 
-      let lArm = [armSpread + Math.sin(tLocal * 3.6) * 0.10, -0.78, 0.24 + idleWave * 0.24];
-      let lFore = [armSpread * 0.62, -0.44, idleForeZ + idleWave * 0.26];
-      let rArm = [-armSpread - Math.sin(tLocal * 3.6) * 0.10, -0.76, 0.28 - idleWave * 0.24];
-      let rFore = [-armSpread * 0.58, -0.38, idleForeZ - idleWave * 0.26];
+        // 1. Base Idle Pose
+        let lUpLeg = [0.09, -0.99, 0.06];
+        let lShin = [0.07, -0.99, -0.03];
+        let lFootPitch = 0;
+        let rUpLeg = [-0.09, -0.99, -0.05];
+        let rShin = [-0.07, -0.99, -0.04];
+        let rFootPitch = 0;
 
-      let bodyBounceY = Math.abs(Math.sin(tLocal * (isKid ? 4.6 : 3.6))) * (isKid ? 2.4 : 1.9);
-      let bodyPitchX = Math.sin(tLocal * 3.6) * 0.045;
-      let bodyRollZ = weightShift * 0.065;
-      let torsoTwistY = idleWave * 0.14;
-      let sideShiftX = weightShift * 0.85 * (1 - this.sitBlend) * (1 - this.moveBlend);
+        let lArm = [armFlare + Math.sin(tLocal * idleFreq) * 0.07, -0.89, 0.14 + idleWave * 0.14];
+        let lFore = [armFlare * 0.55, -0.74, idleForeFwd + idleWave * 0.16];
+        let rArm = [-armFlare - Math.sin(tLocal * idleFreq) * 0.07, -0.88, 0.16 - idleWave * 0.14];
+        let rFore = [-armFlare * 0.52, -0.72, idleForeFwd - idleWave * 0.16];
 
-      if (isAirborne) {
-        lUpLeg = [0.16, -0.74, 0.72];
-        lShin = [0.14, -0.88, 0.24];
-        rUpLeg = [-0.16, -0.82, -0.56];
-        rShin = [-0.14, -0.90, -0.38];
-        lArm = [0.72, 0.46, 0.50];
-        lFore = [0.62, 0.54, 0.56];
-        rArm = [-0.72, 0.46, 0.50];
-        rFore = [-0.62, 0.54, 0.56];
-        bodyBounceY = 0;
-        bodyPitchX = -0.10;
-        torsoTwistY = 0;
-      } else {
-        if (this.landingSquash > 0.90) {
-          for (let b = 0; b < 5; b++) {
-            const ang = (b / 5) * Math.PI * 2 + Math.random() * 0.4;
-            this.spawnVoxelPuff(Math.cos(ang) * 6, 1.4, Math.sin(ang) * 6, Math.cos(ang) * 28, 16, Math.sin(ang) * 28, 0.45);
-          }
+        let bodyBounceY = Math.abs(Math.sin(tLocal * idleFreq)) * (isKid ? 1.5 : 0.95);
+        let bodyPitchX = Math.sin(tLocal * idleFreq) * 0.03;
+        let bodyRollZ = weightShift * 0.038;
+        let torsoTwistY = idleWave * 0.08;
+        let sideShiftX = weightShift * 0.55 * (1 - this.sitBlend) * (1 - this.moveBlend);
+        let shoulderLift = Math.sin(tLocal * idleFreq) * 0.035;
+        let headExtraRx = 0;
+        let headExtraRz = 0;
+
+        // 2. NPC Work Actions (clean model-space poses for sweeping & wrench repair)
+        if (isSweeping) {
+          const sw = stylizedWave(tLocal * 4.4, 1.65);
+          lArm = [0.16 + sw * 0.22, -0.68, 0.70 + sw * 0.15];
+          lFore = [0.04 + sw * 0.25, -0.35, 0.90];
+          rArm = [-0.18 + sw * 0.26, -0.64, 0.72 - sw * 0.12];
+          rFore = [-0.08 + sw * 0.28, -0.32, 0.92];
+          bodyPitchX = 0.14 + Math.abs(sw) * 0.05;
+          torsoTwistY = sw * 0.24;
+          bodyBounceY = Math.abs(Math.sin(tLocal * 4.4)) * 0.8;
+        } else if (isRepairing) {
+          const wr = Math.sin(tLocal * 7.2);
+          lUpLeg = [0.14, -0.84, 0.52];
+          lShin = [0.10, -0.88, -0.45];
+          rUpLeg = [-0.14, -0.84, 0.52];
+          rShin = [-0.10, -0.88, -0.45];
+          lArm = [0.22, -0.62, 0.75];
+          lFore = [0.05, -0.25, 0.96];
+          rArm = [-0.22, -0.52 + wr * 0.22, 0.80];
+          rFore = [-0.08, -0.15 + wr * 0.34, 0.94];
+          bodyBounceY = -2.2;
+          bodyPitchX = 0.26;
         }
 
-        // Physical landing knee-bend crouch absorption when returning to ground
-        if (this.landingSquash > 0.02 && this.moveBlend < 0.4) {
-          const sq = this.landingSquash;
-          lUpLeg = [0.18, -0.84, 0.50 * sq];
-          lShin = [0.14, -0.86, -0.52 * sq];
-          rUpLeg = [-0.18, -0.84, 0.50 * sq];
-          rShin = [-0.14, -0.86, -0.52 * sq];
-          lArm = [armSpread + 0.22 * sq, -0.68, 0.45];
-          rArm = [-armSpread - 0.22 * sq, -0.68, 0.45];
-          bodyBounceY -= 3.2 * sq;
-          bodyPitchX += 0.24 * sq;
-        }
-
+        // 3. Smooth Stylized Walk & Energetic Run
         if (this.moveBlend > 0.01) {
-          // Bold Minecraft-inspired Walk <-> Run cycle via sprintBlend and idle <-> move via moveBlend
-          const stepWave = voxelBeatWave(this.stepPhase, c.sprinting ? 4 : 5);
-          const legAmp = 0.72 + this.sprintBlend * 0.24;
-          const armAmp = 0.96 + this.sprintBlend * 0.28;
+          const sp = this.sprintBlend;
+          const stepWave = stylizedWave(this.stepPhase, 1.75 + sp * 0.25);
+          const legAmp = 0.68 + sp * 0.28;
+          const armAmp = 0.88 + sp * 0.36;
           const legAng = stepWave * legAmp;
           const armAng = -stepWave * armAmp;
-          const lKneeLift = legAng > 0 ? 0.22 : -0.26;
-          const rKneeLift = -legAng > 0 ? 0.22 : -0.26;
-          const flare = 0.34 + this.sprintBlend * 0.08;
 
-          const mvLUpLeg = [0.11, -Math.cos(legAng), Math.sin(legAng)];
-          const mvLShin = [0.10, -Math.cos(legAng + lKneeLift), Math.sin(legAng + lKneeLift)];
-          const mvRUpLeg = [-0.11, -Math.cos(-legAng), Math.sin(-legAng)];
-          const mvRShin = [-0.10, -Math.cos(-legAng + rKneeLift), Math.sin(-legAng + rKneeLift)];
+          // Smooth continuous knee bend (peaks on recovery swing, zero discontinuous snap)
+          const lSwingUp = 0.5 + 0.5 * Math.sin(this.stepPhase - 0.55);
+          const rSwingUp = 0.5 + 0.5 * Math.sin(this.stepPhase + Math.PI - 0.55);
+          const lKneeLag = -0.10 - (0.32 + sp * 0.36) * lSwingUp;
+          const rKneeLag = -0.10 - (0.32 + sp * 0.36) * rSwingUp;
+
+          // Forearms always flex forward (never hyperextend backward)
+          const lElbowBend = 0.24 + sp * 0.38 + Math.max(0, armAng) * (0.38 + sp * 0.22);
+          const rElbowBend = 0.24 + sp * 0.38 + Math.max(0, -armAng) * (0.38 + sp * 0.22);
+          const flare = 0.26 + sp * 0.08;
+
+          const mvLUpLeg = [0.09, -Math.cos(legAng), Math.sin(legAng)];
+          const mvLShin = [0.08, -Math.cos(legAng + lKneeLag), Math.sin(legAng + lKneeLag)];
+          const mvRUpLeg = [-0.09, -Math.cos(-legAng), Math.sin(-legAng)];
+          const mvRShin = [-0.08, -Math.cos(-legAng + rKneeLag), Math.sin(-legAng + rKneeLag)];
 
           const mvLArm = [flare, -Math.cos(armAng), Math.sin(armAng)];
-          const mvLFore = [flare * 0.78, -Math.cos(armAng + 0.22), Math.sin(armAng + 0.22)];
+          const mvLFore = [flare * 0.72, -Math.cos(armAng + lElbowBend), Math.sin(armAng + lElbowBend)];
           const mvRArm = [-flare, -Math.cos(-armAng), Math.sin(-armAng)];
-          const mvRFore = [-flare * 0.78, -Math.cos(-armAng + 0.22), Math.sin(-armAng + 0.22)];
+          const mvRFore = [-flare * 0.72, -Math.cos(-armAng + rElbowBend), Math.sin(-armAng + rElbowBend)];
 
           const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
           const mb = this.moveBlend;
@@ -1137,179 +1177,278 @@ class CharacterRigInstance {
           rArm = mix(rArm, mvRArm, mb);
           rFore = mix(rFore, mvRFore, mb);
 
-          const strideHop = Math.abs(stepWave) * (2.6 + this.sprintBlend * 1.7);
+          lFootPitch = stepWave * (0.38 + sp * 0.16) * mb;
+          rFootPitch = -stepWave * (0.38 + sp * 0.16) * mb;
+
+          const strideHop = Math.abs(stepWave) * (2.1 + sp * 1.8);
           bodyBounceY = bodyBounceY * (1 - mb) + strideHop * mb;
-          bodyPitchX = bodyPitchX * (1 - mb) + (0.10 + this.sprintBlend * 0.18) * mb;
-          bodyRollZ = bodyRollZ * (1 - mb) + stepWave * (0.08 + this.sprintBlend * 0.05) * mb;
-          torsoTwistY = torsoTwistY * (1 - mb) + stepWave * (0.20 + this.sprintBlend * 0.10) * mb;
-        } else if (isEmotingDance) {
-          const beat = voxelBeatWave(timeSec * 8.6, 8);
-          bodyBounceY = Math.abs(Math.sin(timeSec * 8.6)) * 3.2;
-          bodyRollZ = beat * 0.14;
-          if (Math.random() < dt * 6) {
-            this.spawnVoxelPuff((Math.random() - 0.5) * 16, 18, (Math.random() - 0.5) * 16, 0, 22, 0, 0.5);
-          }
-          if (this.bones.Head) {
-            this.bones.Head.rotation.z += -beat * 0.24;
-            this.bones.Head.rotation.x += Math.sin(timeSec * 17.2) * 0.15;
-          }
-          lArm = [0.44, 0.35 + beat * 0.45, 0.42];
-          lFore = [0.34, 0.65 + beat * 0.40, 0.35];
-          rArm = [-0.44, 0.35 - beat * 0.45, 0.42];
-          rFore = [-0.34, 0.65 - beat * 0.40, 0.35];
-          lUpLeg = [0.14, -0.90, Math.max(0, beat) * 0.48];
-          rUpLeg = [-0.14, -0.90, Math.max(0, -beat) * 0.48];
-        } else if (isEmotingWave || (isGestureActive && this.gestureType === 'wave')) {
-          const chop = voxelBeatWave(timeSec * 13.0, 7);
-          bodyBounceY = Math.abs(Math.sin(timeSec * 6.5)) * 1.5;
-          if (Math.random() < dt * 5) {
-            this.spawnVoxelPuff(-10, 32, 4, (Math.random() - 0.5) * 8, 16, 4, 0.42);
-          }
-          rArm = [-0.38 - chop * 0.28, 0.62 + chop * 0.25, 0.56];
-          rFore = [-0.34 - chop * 0.34, 0.78 + chop * 0.20, 0.48];
-        } else if (isTalking || (isVendor && !effMoving && Math.sin(tLocal * 0.9) > 0.25)) {
-          const chatBeat = voxelBeatWave(tLocal * 9.0, 8);
-          if (this.bones.Head) {
-            this.bones.Head.rotation.x += Math.sin(tLocal * 10) * 0.15;
-          }
-          lArm = [0.28, -0.58 + chatBeat * 0.22, 0.72];
-          lFore = [0.12, -0.20 + chatBeat * 0.34, 0.94];
-          rArm = [-0.28, -0.58 - chatBeat * 0.22, 0.72];
-          rFore = [-0.12, -0.20 - chatBeat * 0.34, 0.94];
+          bodyPitchX = bodyPitchX * (1 - mb) + (0.08 + sp * 0.16) * mb;
+          bodyRollZ = bodyRollZ * (1 - mb) + stepWave * (0.055 + sp * 0.04) * mb;
+          torsoTwistY = torsoTwistY * (1 - mb) + (-stepWave * (0.14 + sp * 0.10)) * mb;
+          shoulderLift = shoulderLift * (1 - mb) + Math.abs(stepWave) * (0.04 + sp * 0.05) * mb;
         }
 
-        if (c.carryingParcel && !isEmotingWave) {
-          lArm = [0.10, -0.22, 0.96];
-          lFore = [-0.10, 0.02, 0.98];
-          rArm = [-0.10, -0.22, 0.96];
-          rFore = [0.10, 0.02, 0.98];
+        // 4. Emotes & NPC Interaction Gestures (blended cleanly when standing/idle)
+        const eb = this.emoteBlend * (1 - this.moveBlend);
+        if (eb > 0.01) {
+          let emLArm = lArm, emLFore = lFore, emRArm = rArm, emRFore = rFore;
+          let emLUpLeg = lUpLeg, emLShin = lShin, emRUpLeg = rUpLeg, emRShin = rShin;
+          let emBounce = bodyBounceY, emPitch = bodyPitchX, emRoll = bodyRollZ, emTwist = torsoTwistY;
+
+          if (isEmotingDance || isGestureDance) {
+            const beat = stylizedWave(timeSec * 8.4, 1.85);
+            emBounce = Math.abs(Math.sin(timeSec * 8.4)) * 3.1;
+            emRoll = beat * 0.12;
+            emTwist = beat * 0.22;
+            headExtraRz = -beat * 0.20 * eb;
+            headExtraRx = Math.sin(timeSec * 16.8) * 0.12 * eb;
+            if (Math.random() < dt * 6 && distToCam < 600) {
+              this.spawnVoxelPuff((Math.random() - 0.5) * 16, 18, (Math.random() - 0.5) * 16, 0, 22, 0, 0.46);
+            }
+            emLArm = [0.42, 0.38 + beat * 0.48, 0.42];
+            emLFore = [0.28, 0.70 + beat * 0.36, 0.36];
+            emRArm = [-0.42, 0.38 - beat * 0.48, 0.42];
+            emRFore = [-0.28, 0.70 - beat * 0.36, 0.36];
+            emLUpLeg = [0.12, -0.88, Math.max(0, beat) * 0.46];
+            emLShin = [0.08, -0.94, -Math.max(0, beat) * 0.34];
+            emRUpLeg = [-0.12, -0.88, Math.max(0, -beat) * 0.46];
+            emRShin = [-0.08, -0.94, -Math.max(0, -beat) * 0.34];
+          } else if (isEmotingWave || isGestureWave) {
+            const chop = stylizedWave(timeSec * 12.2, 1.8);
+            emBounce = Math.abs(Math.sin(timeSec * 6.1)) * 1.4;
+            emRoll = 0.05;
+            if (Math.random() < dt * 4 && distToCam < 600) {
+              this.spawnVoxelPuff(-10, 32, 4, (Math.random() - 0.5) * 8, 16, 4, 0.4);
+            }
+            emRArm = [-0.45 - chop * 0.26, 0.58 + chop * 0.25, 0.52];
+            emRFore = [-0.36 - chop * 0.34, 0.78 + chop * 0.18, 0.44];
+          } else if (isEmotingCheer) {
+            const pulse = stylizedWave(timeSec * 9.0, 1.6);
+            emBounce = Math.abs(Math.sin(timeSec * 9.0)) * 2.2;
+            emLArm = [0.46, 0.58 + pulse * 0.20, 0.48];
+            emLFore = [0.18, 0.88, 0.40];
+            emRArm = [-0.46, 0.58 + pulse * 0.20, 0.48];
+            emRFore = [-0.18, 0.88, 0.40];
+          } else if (isEmotingSnack) {
+            const sip = stylizedWave(timeSec * 5.5, 1.5);
+            emRArm = [-0.22, -0.35 + sip * 0.15, 0.88];
+            emRFore = [0.10, 0.65 + sip * 0.25, 0.68];
+            headExtraRx = (-0.12 + sip * 0.10) * eb;
+          } else if (isGestureSalute) {
+            emRArm = [-0.62, 0.32, 0.58];
+            emRFore = [0.58, 0.58, 0.48];
+            emLArm = [0.18, -0.96, 0.06];
+            emLFore = [0.12, -0.94, 0.22];
+            emPitch = -0.04;
+          } else if (isGestureServe) {
+            const bow = Math.sin(Math.min(1, (this.gestureUntil - nowSec) / 1.5) * Math.PI);
+            emLArm = [0.28, -0.45, 0.84];
+            emLFore = [0.12, -0.10, 0.98];
+            emRArm = [-0.28, -0.45, 0.84];
+            emRFore = [-0.12, -0.10, 0.98];
+            emPitch = 0.16 * bow;
+            headExtraRx = 0.14 * bow * eb;
+          } else if (isTalking || (isVendor && Math.sin(tLocal * 0.9) > 0.25)) {
+            const chatBeat = stylizedWave(tLocal * 8.4, 1.65);
+            headExtraRx = Math.sin(tLocal * 9.5) * 0.11 * eb;
+            emLArm = [0.26, -0.58 + chatBeat * 0.20, 0.72];
+            emLFore = [0.10, -0.20 + chatBeat * 0.32, 0.94];
+            emRArm = [-0.26, -0.58 - chatBeat * 0.20, 0.72];
+            emRFore = [-0.10, -0.20 - chatBeat * 0.32, 0.94];
+          }
+
+          const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+          lArm = mix(lArm, emLArm, eb);
+          lFore = mix(lFore, emLFore, eb);
+          rArm = mix(rArm, emRArm, eb);
+          rFore = mix(rFore, emRFore, eb);
+          lUpLeg = mix(lUpLeg, emLUpLeg, eb);
+          lShin = mix(lShin, emLShin, eb);
+          rUpLeg = mix(rUpLeg, emRUpLeg, eb);
+          rShin = mix(rShin, emRShin, eb);
+          bodyBounceY = bodyBounceY * (1 - eb) + emBounce * eb;
+          bodyPitchX = bodyPitchX * (1 - eb) + emPitch * eb;
+          bodyRollZ = bodyRollZ * (1 - eb) + emRoll * eb;
+          torsoTwistY = torsoTwistY * (1 - eb) + emTwist * eb;
         }
-      }
 
-      // Blend cleanly into Seated Pose during approach -> sit_down -> seated -> stand_up
-      const sb = this.sitBlend;
-      if (sb > 0.001) {
-        const sitAnkleSway = Math.sin(tLocal * 1.8) * 0.06;
-        const sitHandShift = Math.sin(tLocal * 1.15) * 0.08;
-        const sitLUpLeg = [0.10, -0.06, 0.99];
-        const sitLShin = [0.06, -0.97, 0.16 + sitAnkleSway];
-        const sitRUpLeg = [-0.10, -0.06, 0.99];
-        const sitRShin = [-0.06, -0.97, 0.16 - sitAnkleSway];
-
-        let sitLArm = [0.16, -0.68, 0.72 + sitHandShift];
-        let sitLFore = [-0.08, -0.28, 0.95];
-        let sitRArm = [-0.16, -0.68, 0.72 - sitHandShift];
-        let sitRFore = [0.08, -0.28, 0.95];
-
-        if (isEmotingWave || (isGestureActive && this.gestureType === 'wave')) {
-          const chop = voxelBeatWave(timeSec * 12.5, 7);
-          sitRArm = [-0.38 - chop * 0.26, 0.58 + chop * 0.22, 0.58];
-          sitRFore = [-0.32 - chop * 0.32, 0.76 + chop * 0.18, 0.48];
-        } else if (isTalking) {
-          const cb = voxelBeatWave(timeSec * 8.5, 8);
-          sitRArm = [-0.20, -0.45 - cb * 0.18, 0.84];
-          sitRFore = [0.04, -0.10 - cb * 0.28, 0.96];
+        // 5. Parcel Carry Override
+        if (c.carryingParcel && !isEmotingWave && !isGestureWave) {
+          lArm = [0.12, -0.26, 0.95];
+          lFore = [-0.12, 0.04, 0.98];
+          rArm = [-0.12, -0.26, 0.95];
+          rFore = [0.12, 0.04, 0.98];
         }
 
-        const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-        lUpLeg = mix(lUpLeg, sitLUpLeg, sb);
-        lShin = mix(lShin, sitLShin, sb);
-        rUpLeg = mix(rUpLeg, sitRUpLeg, sb);
-        rShin = mix(rShin, sitRShin, sb);
-        lArm = mix(lArm, sitLArm, sb);
-        lFore = mix(lFore, sitLFore, sb);
-        rArm = mix(rArm, sitRArm, sb);
-        rFore = mix(rFore, sitRFore, sb);
+        // 6. Jump (Ascend -> Fall) & Landing Squash Absorption
+        if (this.airBlend > 0.01) {
+          const ascendT = smoothStep01(clamp01(rawJumpVel / 70 + 0.5));
+          const jumpLUpLeg = [0.14, -0.58 - (1 - ascendT) * 0.16, 0.78];
+          const jumpLShin = [0.10, -0.82, -0.52];
+          const jumpRUpLeg = [-0.14, -0.86 + (1 - ascendT) * 0.12, -0.45 * ascendT + 0.32 * (1 - ascendT)];
+          const jumpRShin = [-0.10, -0.86, -0.48];
+          const jumpLArm = [0.68, 0.35 + ascendT * 0.25, 0.48];
+          const jumpLFore = [0.55, 0.58, 0.54];
+          const jumpRArm = [-0.68, 0.35 + ascendT * 0.25, 0.48];
+          const jumpRFore = [-0.55, 0.58, 0.54];
 
-        const sitPelvisOffset = seatProf.pelvisY - standingPelvisY;
-        bodyBounceY = bodyBounceY * (1 - sb) + (sitPelvisOffset + Math.sin(tLocal * 2.0) * 0.25) * sb;
-        const transitionLean = (this.sitPhase === 'sit_down' || this.sitPhase === 'stand_up')
-          ? Math.sin(this.sitProgress * Math.PI) * 0.19
-          : 0;
-        bodyPitchX = bodyPitchX * (1 - sb) + (0.04 * sb) + transitionLean;
-        bodyRollZ = bodyRollZ * (1 - sb) + Math.sin(tLocal * 1.4) * 0.02 * sb;
-      }
+          const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+          const ab = this.airBlend;
+          lUpLeg = mix(lUpLeg, jumpLUpLeg, ab);
+          lShin = mix(lShin, jumpLShin, ab);
+          rUpLeg = mix(rUpLeg, jumpRUpLeg, ab);
+          rShin = mix(rShin, jumpRShin, ab);
+          lArm = mix(lArm, jumpLArm, ab);
+          lFore = mix(lFore, jumpLFore, ab);
+          rArm = mix(rArm, jumpRArm, ab);
+          rFore = mix(rFore, jumpRFore, ab);
+          lFootPitch = lFootPitch * (1 - ab) - 0.35 * ab;
+          rFootPitch = rFootPitch * (1 - ab) - 0.35 * ab;
+          bodyBounceY *= (1 - ab);
+          bodyPitchX = bodyPitchX * (1 - ab) + (-0.08 * ascendT + 0.08 * (1 - ascendT)) * ab;
+          torsoTwistY *= (1 - ab);
+          shoulderLift += 0.09 * ab;
+          headExtraRx += (-0.12 * ascendT + 0.10 * (1 - ascendT)) * ab;
+        } else {
+          if (this.landingSquash > 0.90 && distToCam < 600) {
+            for (let b = 0; b < 5; b++) {
+              const ang = (b / 5) * Math.PI * 2 + Math.random() * 0.4;
+              this.spawnVoxelPuff(Math.cos(ang) * 6, 1.4, Math.sin(ang) * 6, Math.cos(ang) * 28, 16, Math.sin(ang) * 28, 0.42);
+            }
+          }
+          if (this.landingSquash > 0.02 && this.sitBlend < 0.2) {
+            const sq = smoothStep01(this.landingSquash);
+            const crouchT = sq * (1 - this.moveBlend * 0.55);
+            const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+            lUpLeg = mix(lUpLeg, [0.16, -0.78, 0.60], crouchT);
+            lShin = mix(lShin, [0.12, -0.82, -0.55], crouchT);
+            rUpLeg = mix(rUpLeg, [-0.16, -0.78, 0.60], crouchT);
+            rShin = mix(rShin, [-0.12, -0.82, -0.55], crouchT);
+            lArm = mix(lArm, [armFlare + 0.25, -0.68, 0.46], crouchT);
+            rArm = mix(rArm, [-armFlare - 0.25, -0.68, 0.46], crouchT);
+            bodyBounceY -= 3.0 * crouchT;
+            bodyPitchX += 0.22 * crouchT;
+            headExtraRx += 0.14 * crouchT;
+          }
+        }
 
-      if (hasLegs) {
-        aimBoneToward(this.modelGroup, this.bones.LeftUpLeg, this.bones.LeftLeg, lUpLeg[0], lUpLeg[1], lUpLeg[2]);
-        aimBoneToward(this.modelGroup, this.bones.LeftLeg, this.bones.LeftFoot, lShin[0], lShin[1], lShin[2]);
-        aimBoneToward(this.modelGroup, this.bones.RightUpLeg, this.bones.RightLeg, rUpLeg[0], rUpLeg[1], rUpLeg[2]);
-        aimBoneToward(this.modelGroup, this.bones.RightLeg, this.bones.RightFoot, rShin[0], rShin[1], rShin[2]);
-      }
-      if (hasArms && !c.arrested) {
-        aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, lArm[0], lArm[1], lArm[2]);
-        aimBoneToward(this.modelGroup, this.bones.LeftForeArm, this.bones.LeftHand, lFore[0], lFore[1], lFore[2]);
-        aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, rArm[0], rArm[1], rArm[2]);
-        aimBoneToward(this.modelGroup, this.bones.RightForeArm, this.bones.RightHand, rFore[0], rFore[1], rFore[2]);
-      }
+        // 7. Seated & Sit-Down / Stand-Up Transitions
+        const sb = this.sitBlend;
+        if (sb > 0.001) {
+          const sitAnkleSway = Math.sin(tLocal * 1.8) * 0.05;
+          const sitHandShift = Math.sin(tLocal * 1.15) * 0.07;
+          const sitLUpLeg = [0.09, -0.06, 0.99];
+          const sitLShin = [0.05, -0.97, 0.15 + sitAnkleSway];
+          const sitRUpLeg = [-0.09, -0.06, 0.99];
+          const sitRShin = [-0.05, -0.97, 0.15 - sitAnkleSway];
 
-      if (this.bones.Spine) {
-        this.bones.Spine.rotation.y += torsoTwistY * 0.55 * (1 - sb);
-      }
-      if (this.bones.Spine2) {
-        this.bones.Spine2.rotation.y += torsoTwistY * 0.45 * (1 - sb);
-      }
+          let sitLArm = [0.15, -0.68, 0.72 + sitHandShift];
+          let sitLFore = [-0.06, -0.28, 0.95];
+          let sitRArm = [-0.15, -0.68, 0.72 - sitHandShift];
+          let sitRFore = [0.06, -0.28, 0.95];
 
-      this.avatarHolder.position.x = sideShiftX;
-      this.avatarHolder.position.y += bodyBounceY;
-      this.avatarHolder.rotation.x = bodyPitchX;
-      this.avatarHolder.rotation.z = bodyRollZ;
+          if (isEmotingWave || isGestureWave) {
+            const chop = stylizedWave(timeSec * 12.2, 1.8);
+            sitRArm = [-0.42 - chop * 0.24, 0.56 + chop * 0.22, 0.54];
+            sitRFore = [-0.34 - chop * 0.30, 0.76 + chop * 0.18, 0.44];
+          } else if (isTalking) {
+            const cb = stylizedWave(timeSec * 8.4, 1.6);
+            sitRArm = [-0.20, -0.45 - cb * 0.18, 0.84];
+            sitRFore = [0.04, -0.10 - cb * 0.28, 0.96];
+          }
 
-      // Landing knee-absorption squash & stretch + subtle breathing
-      if (isAirborne) {
-        this.avatarHolder.scale.set(0.92, 1.11, 0.92);
+          const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+          lUpLeg = mix(lUpLeg, sitLUpLeg, sb);
+          lShin = mix(lShin, sitLShin, sb);
+          rUpLeg = mix(rUpLeg, sitRUpLeg, sb);
+          rShin = mix(rShin, sitRShin, sb);
+          lArm = mix(lArm, sitLArm, sb);
+          lFore = mix(lFore, sitLFore, sb);
+          rArm = mix(rArm, sitRArm, sb);
+          rFore = mix(rFore, sitRFore, sb);
+          lFootPitch *= (1 - sb);
+          rFootPitch *= (1 - sb);
+
+          const sitPelvisOffset = seatProf.pelvisY - standingPelvisY;
+          bodyBounceY = bodyBounceY * (1 - sb) + (sitPelvisOffset + Math.sin(tLocal * 2.0) * 0.22) * sb;
+          const transitionLean = (this.sitPhase === 'sit_down' || this.sitPhase === 'stand_up')
+            ? Math.sin(this.sitProgress * Math.PI) * 0.22
+            : 0;
+          bodyPitchX = bodyPitchX * (1 - sb) + (0.04 * sb) + transitionLean;
+          bodyRollZ = bodyRollZ * (1 - sb) + Math.sin(tLocal * 1.4) * 0.02 * sb;
+        }
+
+        // Apply Torso, Shoulders & Head first, update matrices, then solve limb chains cleanly
+        setBoneRestEuler(this.bones.Spine, this.restQuats.Spine, bodyPitchX * 0.38, torsoTwistY * 0.55 * (1 - sb), bodyRollZ * 0.45);
+        setBoneRestEuler(this.bones.Spine2, this.restQuats.Spine2, bodyPitchX * 0.24, torsoTwistY * 0.45 * (1 - sb), bodyRollZ * 0.35);
+        setBoneRestEuler(this.bones.LeftShoulder, this.restQuats.LeftShoulder, 0, 0, shoulderLift);
+        setBoneRestEuler(this.bones.RightShoulder, this.restQuats.RightShoulder, 0, 0, -shoulderLift);
+        setBoneRestEuler(this.bones.Neck, this.restQuats.Neck, this.lookPitch * 0.4 + headExtraRx * 0.35, this.lookYaw * 0.45 - torsoTwistY * 0.35, headExtraRz * 0.3);
+        setBoneRestEuler(this.bones.Head, this.restQuats.Head, this.lookPitch * 0.6 + headExtraRx * 0.65, this.lookYaw * 0.65 - torsoTwistY * 0.45, headExtraRz * 0.7);
+
+        this.modelGroup.updateMatrixWorld(true);
+
+        if (hasLegs) {
+          poseLegChain(this.modelGroup, this.bones.LeftUpLeg, this.bones.LeftLeg, this.bones.LeftFoot, lUpLeg, lShin, lFootPitch);
+          poseLegChain(this.modelGroup, this.bones.RightUpLeg, this.bones.RightLeg, this.bones.RightFoot, rUpLeg, rShin, rFootPitch);
+        }
+        if (hasArms && !c.arrested) {
+          poseArmChain(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, this.bones.LeftHand, 1, lArm, lFore);
+          poseArmChain(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, this.bones.RightHand, -1, rArm, rFore);
+        }
+
+        this.avatarHolder.position.x = sideShiftX;
+        this.avatarHolder.position.y += bodyBounceY;
+        this.avatarHolder.rotation.x = bodyPitchX * 0.45;
+        this.avatarHolder.rotation.z = bodyRollZ * 0.45;
+
+        if (this.airBlend > 0.05) {
+          const st = 1 + 0.09 * this.airBlend;
+          const sq = 1 - 0.055 * this.airBlend;
+          this.avatarHolder.scale.set(sq, st, sq);
+        } else {
+          const breathY = sb > 0.5
+            ? Math.sin(tLocal * 2.0) * 0.018
+            : (!effMoving && !isEmotingDance)
+            ? Math.sin(tLocal * 3.1) * 0.032
+            : (effMoving ? Math.sin(this.stepPhase * 2) * 0.032 : 0);
+          const sq = this.landingSquash * (1 - sb);
+          const scaleY = 1.0 + breathY - sq * 0.14;
+          const scaleXZ = 1.0 - breathY * 0.45 + sq * 0.10;
+          this.avatarHolder.scale.set(scaleXZ, scaleY, scaleXZ);
+        }
       } else {
-        const breathY = sb > 0.5
-          ? Math.sin(tLocal * 2.0) * 0.022
-          : (!effMoving && !isEmotingDance)
-          ? Math.sin(tLocal * 3.6) * 0.048
-          : (effMoving ? Math.sin(this.stepPhase * 2) * 0.040 : 0);
-        const sq = this.landingSquash * (1 - sb);
-        const scaleY = 1.0 + breathY - sq * 0.16;
-        const scaleXZ = 1.0 - breathY * 0.45 + sq * 0.12;
-        this.avatarHolder.scale.set(scaleXZ, scaleY, scaleXZ);
+        // Vehicle seating postures (cars, buses, trucks & bikes)
+        if (isBike && this.bones.Spine) {
+          setBoneRestEuler(this.bones.Spine, this.restQuats.Spine, 0.20, 0, 0);
+        }
+        this.modelGroup.updateMatrixWorld(true);
+
+        if (hasLegs) {
+          if (isBike) {
+            poseLegChain(this.modelGroup, this.bones.LeftUpLeg, this.bones.LeftLeg, this.bones.LeftFoot, [0.30, -0.22, 0.93], [0.03, -0.88, -0.47], 0);
+            poseLegChain(this.modelGroup, this.bones.RightUpLeg, this.bones.RightLeg, this.bones.RightFoot, [-0.30, -0.22, 0.93], [-0.03, -0.88, -0.47], 0);
+          } else {
+            poseLegChain(this.modelGroup, this.bones.LeftUpLeg, this.bones.LeftLeg, this.bones.LeftFoot, [0.10, -0.08, 0.99], [0.0, -0.68, 0.73], 0);
+            poseLegChain(this.modelGroup, this.bones.RightUpLeg, this.bones.RightLeg, this.bones.RightFoot, [-0.10, -0.08, 0.99], [0.0, -0.68, 0.73], 0);
+          }
+        }
+        if (hasArms && !c.arrested) {
+          if (isBike) {
+            poseArmChain(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, this.bones.LeftHand, 1, [-0.08, -0.68, 0.73], [-0.06, -0.46, 0.88]);
+            poseArmChain(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, this.bones.RightHand, -1, [0.08, -0.68, 0.73], [0.06, -0.46, 0.88]);
+          } else {
+            poseArmChain(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, this.bones.LeftHand, 1, [-0.14, -0.35, 0.93], [-0.22, -0.05, 0.97]);
+            poseArmChain(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, this.bones.RightHand, -1, [0.14, -0.35, 0.93], [0.22, -0.05, 0.97]);
+          }
+        }
       }
-    }
 
-    // Vehicle posture overrides (preserved intact for cars, buses, trucks & bikes)
-    if ((isCar || isBike) && this.modelGroup && this.bones.LeftUpLeg && this.bones.RightUpLeg) {
-      if (isBike && this.bones.Spine) {
-        this.bones.Spine.rotation.x += 0.20;
+      if (c.arrested && hasArms) {
+        // Hands raised in arrest surrender pose
+        poseArmChain(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, this.bones.LeftHand, 1, [0.55, 0.75, 0.35], [0.25, 0.92, 0.25]);
+        poseArmChain(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, this.bones.RightHand, -1, [-0.55, 0.75, 0.35], [-0.25, 0.92, 0.25]);
       }
-
-      if (isBike) {
-        aimBoneToward(this.modelGroup, this.bones.LeftUpLeg, this.bones.LeftLeg, 0.30, -0.22, 0.93);
-        aimBoneToward(this.modelGroup, this.bones.LeftLeg, this.bones.LeftFoot, 0.03, -0.88, -0.47);
-        aimBoneToward(this.modelGroup, this.bones.RightUpLeg, this.bones.RightLeg, -0.30, -0.22, 0.93);
-        aimBoneToward(this.modelGroup, this.bones.RightLeg, this.bones.RightFoot, -0.03, -0.88, -0.47);
-
-        aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, -0.08, -0.68, 0.73);
-        aimBoneToward(this.modelGroup, this.bones.LeftForeArm, this.bones.LeftHand, -0.06, -0.46, 0.88);
-        aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, 0.08, -0.68, 0.73);
-        aimBoneToward(this.modelGroup, this.bones.RightForeArm, this.bones.RightHand, 0.06, -0.46, 0.88);
-      } else {
-        aimBoneToward(this.modelGroup, this.bones.LeftUpLeg, this.bones.LeftLeg, 0.10, -0.08, 0.99);
-        aimBoneToward(this.modelGroup, this.bones.LeftLeg, this.bones.LeftFoot, 0.0, -0.68, 0.73);
-        aimBoneToward(this.modelGroup, this.bones.RightUpLeg, this.bones.RightLeg, -0.10, -0.08, 0.99);
-        aimBoneToward(this.modelGroup, this.bones.RightLeg, this.bones.RightFoot, 0.0, -0.68, 0.73);
-
-        aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, -0.14, -0.35, 0.93);
-        aimBoneToward(this.modelGroup, this.bones.LeftForeArm, this.bones.LeftHand, -0.22, -0.05, 0.97);
-        aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, 0.14, -0.35, 0.93);
-        aimBoneToward(this.modelGroup, this.bones.RightForeArm, this.bones.RightHand, 0.22, -0.05, 0.97);
-      }
-    }
-
-    if (c.arrested && this.bones.LeftArm && this.bones.RightArm) {
-      // Hands raised in arrest surrender pose
-      this.bones.LeftArm.rotation.z = 1.15;
-      this.bones.RightArm.rotation.z = -1.15;
-      if (this.bones.LeftForeArm) this.bones.LeftForeArm.rotation.z = 1.05;
-      if (this.bones.RightForeArm) this.bones.RightForeArm.rotation.z = -1.05;
-    }
-
-    if (c.isNpc && !c.moving && (c.workAction === 'sweep' || c.workAction === 'repair') && this.bones.RightArm) {
-      this.bones.RightArm.rotation.x = -0.65 + Math.sin(timeSec * 5.0) * 0.35;
     }
 
     // Subtle upper-body look-around / turn anticipation + natural eye blinking & smile morphs
