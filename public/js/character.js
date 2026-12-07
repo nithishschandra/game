@@ -356,11 +356,11 @@ function aimBoneToward(modelRoot, bone, childBone, dx, dy, dz) {
   modelRoot.updateMatrixWorld(true);
 }
 
-function voxelBeatWave(phase, stepsPerHalf = 8) {
+function voxelBeatWave(phase, stepsPerHalf = 5) {
   const stepUnit = Math.PI / stepsPerHalf;
   const qPhase = Math.round(phase / stepUnit) * stepUnit;
-  const blended = phase * 0.45 + qPhase * 0.55;
-  return Math.tanh(Math.sin(blended) * 1.95) / Math.tanh(1.95);
+  const blended = phase * 0.24 + qPhase * 0.76;
+  return Math.tanh(Math.sin(blended) * 2.2) / Math.tanh(2.2);
 }
 
 function getSeatPoseProfile(seatId, ageRatio = 1.0) {
@@ -746,7 +746,7 @@ class CharacterRigInstance {
       const dz = frontZ - this.visZ;
       const rem = Math.hypot(dx, dz);
       this.sitProgress += dt;
-      if (rem > 1.8 && this.sitProgress < 0.35) {
+      if (rem > 1.8 && this.sitProgress < 0.70) {
         const step = Math.min(rem, dt * 195);
         this.visX += (dx / rem) * step;
         this.visZ += (dz / rem) * step;
@@ -1021,11 +1021,11 @@ class CharacterRigInstance {
       if (!effMoving && !isEmotingDance && !isEmotingWave && !isAirborne) {
         this.idleLookTimer -= dt;
         if (this.idleLookTimer <= 0) {
-          this.lookHoldUntil = timeSec + 1.45;
-          this.idleLookTimer = 2.2 + Math.random() * 2.4;
-          const maxYaw = this.sitBlend > 0.5 ? 0.50 : 0.62;
-          this.lookTargetYaw = (Math.random() > 0.5 ? 1 : -1) * (0.25 + Math.random() * maxYaw * 0.65);
-          this.lookTargetPitch = (Math.random() - 0.5) * 0.24;
+          this.lookHoldUntil = timeSec + 1.35;
+          this.idleLookTimer = 1.65 + Math.random() * 1.5;
+          const maxYaw = this.sitBlend > 0.5 ? 0.55 : 0.72;
+          this.lookTargetYaw = (Math.random() > 0.5 ? 1 : -1) * (0.32 + Math.random() * maxYaw * 0.58);
+          this.lookTargetPitch = (Math.random() - 0.5) * 0.28;
         }
         if (timeSec > this.lookHoldUntil) {
           this.lookTargetYaw = 0;
@@ -1035,75 +1035,96 @@ class CharacterRigInstance {
         this.lookTargetYaw = 0;
         this.lookTargetPitch = 0;
       }
-      const headSnapRate = Math.min(1, dt * 15);
+      const headSnapRate = Math.min(1, dt * 16);
       this.lookYaw += (this.lookTargetYaw - this.lookYaw) * headSnapRate;
       this.lookPitch += (this.lookTargetPitch - this.lookPitch) * headSnapRate;
+      if (this.bones.Neck) {
+        this.bones.Neck.rotation.y += this.lookYaw * 0.45;
+        this.bones.Neck.rotation.x += this.lookPitch * 0.4;
+      }
       if (this.bones.Head) {
-        this.bones.Head.rotation.y += this.lookYaw;
-        this.bones.Head.rotation.x += this.lookPitch;
+        this.bones.Head.rotation.y += this.lookYaw * 0.65;
+        this.bones.Head.rotation.x += this.lookPitch * 0.6;
       }
 
-      // Default standing/idle vectors with role & age character variations
+      // Default standing/idle vectors with bold Minecraft-inspired stance & role variations
       const isKid = c.ageGroup === 'kid';
       const isVendor = c.roleType === 'market_vendor' || c.roleType === 'vendor' || c.roleType === 'chef';
       const isPolice = c.roleType === 'police';
-      const idleWave = voxelBeatWave(tLocal * (isKid ? 4.2 : 2.9), 8);
-      const armSpread = isPolice ? 0.26 : isKid ? 0.42 : 0.34;
-      const idleForeZ = isVendor ? 0.65 : isPolice ? 0.42 : 0.52;
+      const idleWave = voxelBeatWave(tLocal * (isKid ? 4.6 : 3.6), 6);
+      const weightShift = Math.sin(tLocal * 1.45);
+      const armSpread = isPolice ? 0.44 : isKid ? 0.62 : 0.54;
+      const idleForeZ = isVendor ? 0.88 : isPolice ? 0.68 : 0.82;
 
-      let lUpLeg = [0.11, -0.98, 0.08];
-      let lShin = [0.10, -0.99, 0.02];
-      let rUpLeg = [-0.11, -0.98, -0.06];
-      let rShin = [-0.10, -0.99, -0.04];
+      let lUpLeg = [0.15, -0.97, 0.14];
+      let lShin = [0.14, -0.99, 0.04];
+      let rUpLeg = [-0.15, -0.97, -0.10];
+      let rShin = [-0.14, -0.99, -0.05];
 
-      let lArm = [armSpread + Math.sin(tLocal * 2.4) * 0.06, -0.88, 0.14 + idleWave * 0.14];
-      let lFore = [armSpread * 0.65, -0.64, idleForeZ + idleWave * 0.16];
-      let rArm = [-armSpread - Math.sin(tLocal * 2.4) * 0.06, -0.86, 0.18 - idleWave * 0.14];
-      let rFore = [-armSpread * 0.60, -0.58, idleForeZ - idleWave * 0.16];
+      let lArm = [armSpread + Math.sin(tLocal * 3.6) * 0.10, -0.78, 0.24 + idleWave * 0.24];
+      let lFore = [armSpread * 0.62, -0.44, idleForeZ + idleWave * 0.26];
+      let rArm = [-armSpread - Math.sin(tLocal * 3.6) * 0.10, -0.76, 0.28 - idleWave * 0.24];
+      let rFore = [-armSpread * 0.58, -0.38, idleForeZ - idleWave * 0.26];
 
-      let bodyBounceY = Math.abs(Math.sin(tLocal * (isKid ? 4.2 : 2.9))) * (isKid ? 1.45 : 0.95);
-      let bodyPitchX = 0;
-      let bodyRollZ = idleWave * 0.032;
+      let bodyBounceY = Math.abs(Math.sin(tLocal * (isKid ? 4.6 : 3.6))) * (isKid ? 2.4 : 1.9);
+      let bodyPitchX = Math.sin(tLocal * 3.6) * 0.045;
+      let bodyRollZ = weightShift * 0.065;
+      let torsoTwistY = idleWave * 0.14;
+      let sideShiftX = weightShift * 0.85 * (1 - this.sitBlend) * (1 - this.moveBlend);
 
       if (isAirborne) {
-        lUpLeg = [0.14, -0.82, 0.56];
-        lShin = [0.12, -0.90, 0.22];
-        rUpLeg = [-0.14, -0.86, -0.46];
-        rShin = [-0.12, -0.92, -0.34];
-        lArm = [0.58, 0.22, 0.55];
-        lFore = [0.48, 0.35, 0.65];
-        rArm = [-0.58, 0.22, 0.55];
-        rFore = [-0.48, 0.35, 0.65];
+        lUpLeg = [0.16, -0.74, 0.72];
+        lShin = [0.14, -0.88, 0.24];
+        rUpLeg = [-0.16, -0.82, -0.56];
+        rShin = [-0.14, -0.90, -0.38];
+        lArm = [0.72, 0.46, 0.50];
+        lFore = [0.62, 0.54, 0.56];
+        rArm = [-0.72, 0.46, 0.50];
+        rFore = [-0.62, 0.54, 0.56];
         bodyBounceY = 0;
-        bodyPitchX = -0.06;
+        bodyPitchX = -0.10;
+        torsoTwistY = 0;
       } else {
         if (this.landingSquash > 0.90) {
-          for (let b = 0; b < 4; b++) {
-            const ang = (b / 4) * Math.PI * 2 + Math.random() * 0.4;
-            this.spawnVoxelPuff(Math.cos(ang) * 5, 1.4, Math.sin(ang) * 5, Math.cos(ang) * 24, 14, Math.sin(ang) * 24, 0.40);
+          for (let b = 0; b < 5; b++) {
+            const ang = (b / 5) * Math.PI * 2 + Math.random() * 0.4;
+            this.spawnVoxelPuff(Math.cos(ang) * 6, 1.4, Math.sin(ang) * 6, Math.cos(ang) * 28, 16, Math.sin(ang) * 28, 0.45);
           }
         }
 
+        // Physical landing knee-bend crouch absorption when returning to ground
+        if (this.landingSquash > 0.02 && this.moveBlend < 0.4) {
+          const sq = this.landingSquash;
+          lUpLeg = [0.18, -0.84, 0.50 * sq];
+          lShin = [0.14, -0.86, -0.52 * sq];
+          rUpLeg = [-0.18, -0.84, 0.50 * sq];
+          rShin = [-0.14, -0.86, -0.52 * sq];
+          lArm = [armSpread + 0.22 * sq, -0.68, 0.45];
+          rArm = [-armSpread - 0.22 * sq, -0.68, 0.45];
+          bodyBounceY -= 3.2 * sq;
+          bodyPitchX += 0.24 * sq;
+        }
+
         if (this.moveBlend > 0.01) {
-          // Smoothly blend Walk <-> Run cycle via sprintBlend and idle <-> move via moveBlend
-          const stepWave = voxelBeatWave(this.stepPhase, c.sprinting ? 6 : 8);
-          const legAmp = 0.58 + this.sprintBlend * 0.24;
-          const armAmp = 0.78 + this.sprintBlend * 0.30;
+          // Bold Minecraft-inspired Walk <-> Run cycle via sprintBlend and idle <-> move via moveBlend
+          const stepWave = voxelBeatWave(this.stepPhase, c.sprinting ? 4 : 5);
+          const legAmp = 0.72 + this.sprintBlend * 0.24;
+          const armAmp = 0.96 + this.sprintBlend * 0.28;
           const legAng = stepWave * legAmp;
           const armAng = -stepWave * armAmp;
-          const lLag = legAng < 0 ? -0.18 : 0.04;
-          const rLag = -legAng < 0 ? -0.18 : 0.04;
-          const flare = 0.24 + this.sprintBlend * 0.08;
+          const lKneeLift = legAng > 0 ? 0.22 : -0.26;
+          const rKneeLift = -legAng > 0 ? 0.22 : -0.26;
+          const flare = 0.34 + this.sprintBlend * 0.08;
 
-          const mvLUpLeg = [0.09, -Math.cos(legAng), Math.sin(legAng)];
-          const mvLShin = [0.08, -Math.cos(legAng + lLag), Math.sin(legAng + lLag)];
-          const mvRUpLeg = [-0.09, -Math.cos(-legAng), Math.sin(-legAng)];
-          const mvRShin = [-0.08, -Math.cos(-legAng + rLag), Math.sin(-legAng + rLag)];
+          const mvLUpLeg = [0.11, -Math.cos(legAng), Math.sin(legAng)];
+          const mvLShin = [0.10, -Math.cos(legAng + lKneeLift), Math.sin(legAng + lKneeLift)];
+          const mvRUpLeg = [-0.11, -Math.cos(-legAng), Math.sin(-legAng)];
+          const mvRShin = [-0.10, -Math.cos(-legAng + rKneeLift), Math.sin(-legAng + rKneeLift)];
 
           const mvLArm = [flare, -Math.cos(armAng), Math.sin(armAng)];
-          const mvLFore = [flare * 0.80, -Math.cos(armAng + 0.18), Math.sin(armAng + 0.18)];
+          const mvLFore = [flare * 0.78, -Math.cos(armAng + 0.22), Math.sin(armAng + 0.22)];
           const mvRArm = [-flare, -Math.cos(-armAng), Math.sin(-armAng)];
-          const mvRFore = [-flare * 0.80, -Math.cos(-armAng + 0.18), Math.sin(-armAng + 0.18)];
+          const mvRFore = [-flare * 0.78, -Math.cos(-armAng + 0.22), Math.sin(-armAng + 0.22)];
 
           const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
           const mb = this.moveBlend;
@@ -1116,10 +1137,11 @@ class CharacterRigInstance {
           rArm = mix(rArm, mvRArm, mb);
           rFore = mix(rFore, mvRFore, mb);
 
-          const strideHop = Math.abs(stepWave) * (1.75 + this.sprintBlend * 1.45);
+          const strideHop = Math.abs(stepWave) * (2.6 + this.sprintBlend * 1.7);
           bodyBounceY = bodyBounceY * (1 - mb) + strideHop * mb;
-          bodyPitchX = (0.08 + this.sprintBlend * 0.16) * mb;
-          bodyRollZ = bodyRollZ * (1 - mb) + stepWave * (0.055 + this.sprintBlend * 0.045) * mb;
+          bodyPitchX = bodyPitchX * (1 - mb) + (0.10 + this.sprintBlend * 0.18) * mb;
+          bodyRollZ = bodyRollZ * (1 - mb) + stepWave * (0.08 + this.sprintBlend * 0.05) * mb;
+          torsoTwistY = torsoTwistY * (1 - mb) + stepWave * (0.20 + this.sprintBlend * 0.10) * mb;
         } else if (isEmotingDance) {
           const beat = voxelBeatWave(timeSec * 8.6, 8);
           bodyBounceY = Math.abs(Math.sin(timeSec * 8.6)) * 3.2;
@@ -1221,22 +1243,30 @@ class CharacterRigInstance {
         aimBoneToward(this.modelGroup, this.bones.RightForeArm, this.bones.RightHand, rFore[0], rFore[1], rFore[2]);
       }
 
+      if (this.bones.Spine) {
+        this.bones.Spine.rotation.y += torsoTwistY * 0.55 * (1 - sb);
+      }
+      if (this.bones.Spine2) {
+        this.bones.Spine2.rotation.y += torsoTwistY * 0.45 * (1 - sb);
+      }
+
+      this.avatarHolder.position.x = sideShiftX;
       this.avatarHolder.position.y += bodyBounceY;
       this.avatarHolder.rotation.x = bodyPitchX;
       this.avatarHolder.rotation.z = bodyRollZ;
 
       // Landing knee-absorption squash & stretch + subtle breathing
       if (isAirborne) {
-        this.avatarHolder.scale.set(0.93, 1.09, 0.93);
+        this.avatarHolder.scale.set(0.92, 1.11, 0.92);
       } else {
         const breathY = sb > 0.5
-          ? Math.sin(tLocal * 2.0) * 0.018
+          ? Math.sin(tLocal * 2.0) * 0.022
           : (!effMoving && !isEmotingDance)
-          ? Math.sin(tLocal * 2.9) * 0.032
-          : (effMoving ? Math.sin(this.stepPhase * 2) * 0.028 : 0);
+          ? Math.sin(tLocal * 3.6) * 0.048
+          : (effMoving ? Math.sin(this.stepPhase * 2) * 0.040 : 0);
         const sq = this.landingSquash * (1 - sb);
-        const scaleY = 1.0 + breathY - sq * 0.20;
-        const scaleXZ = 1.0 - breathY * 0.45 + sq * 0.14;
+        const scaleY = 1.0 + breathY - sq * 0.16;
+        const scaleXZ = 1.0 - breathY * 0.45 + sq * 0.12;
         this.avatarHolder.scale.set(scaleXZ, scaleY, scaleXZ);
       }
     }
