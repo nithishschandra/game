@@ -356,6 +356,13 @@ function aimBoneToward(modelRoot, bone, childBone, dx, dy, dz) {
   modelRoot.updateMatrixWorld(true);
 }
 
+function voxelBeatWave(phase, stepsPerHalf = 11) {
+  const stepUnit = Math.PI / stepsPerHalf;
+  const qPhase = Math.round(phase / stepUnit) * stepUnit;
+  const blended = phase * 0.42 + qPhase * 0.58;
+  return Math.tanh(Math.sin(blended) * 2.15) / Math.tanh(2.15);
+}
+
 const SHARED_CHAR_RING_GEO = new THREE.RingGeometry(11.5, 14.0, 24);
 const SHARED_CHAR_AO_GEO = new THREE.CircleGeometry(10.5, 14);
 const SHARED_CHAR_AO_MAT = new THREE.MeshBasicMaterial({ color: 0x040711, transparent: true, opacity: 0.42, depthWrite: false });
@@ -421,7 +428,15 @@ class CharacterRigInstance {
     this.builtSig = '';
     this.yaw = dirToYaw(c.dir);
     this.blinkTimer = 1.5 + Math.random() * 3.5;
-    this.idleLookTimer = 4.0 + Math.random() * 6.0;
+    this.idleLookTimer = 2.0 + Math.random() * 3.5;
+    this.lookHoldUntil = 0;
+    this.lookTargetYaw = 0;
+    this.lookTargetPitch = 0;
+    this.lookYaw = 0;
+    this.lookPitch = 0;
+    this.stepPhase = Math.random() * Math.PI * 2;
+    this.wasAirborne = false;
+    this.landingSquash = 0;
     this.lookAroundUntil = 0;
     this.gestureUntil = 0;
     this.gestureType = 'wave';
@@ -753,53 +768,31 @@ class CharacterRigInstance {
     } else if (isSitting) {
       this.avatarHolder.scale.setScalar(1.0);
       this.avatarHolder.position.set(0, 14.5 - standingPelvisY, 0);
+      this.avatarHolder.rotation.set(0, 0, 0);
     } else {
       this.avatarHolder.scale.setScalar(1.0);
       this.avatarHolder.position.set(0, 0, 0);
+      this.avatarHolder.rotation.set(0, 0, 0);
+    }
+    if (isCar || isBike) {
+      this.avatarHolder.rotation.set(0, 0, 0);
     }
 
-    // Skeletal Animation State Selection
-    let wantAnim = 'idle';
-    let animSpeed = 1.0;
-    let loopOnce = false;
-
-    if ((c.jumpY || 0) > 1.0 && !isSitting && desiredVehicle === 'none') {
-      wantAnim = this.actions.jump ? 'jump' : 'run';
-      loopOnce = false;
-    } else if (isSitting || isCar || isBike) {
-      wantAnim = 'idle';
-    } else if (c.moving) {
-      if (c.sprinting && this.actions.run) {
-        wantAnim = 'run';
-        animSpeed = 1.08;
-      } else {
-        wantAnim = this.actions.walk ? 'walk' : 'idle';
-        animSpeed = 1.05;
-      }
-    } else if (activeEmote && (timeSec * 1000 - activeEmote.startedAtMs < 2400)) {
-      if (activeEmote.emote === 'music' || activeEmote.emote === 'sakura' || activeEmote.emote === 'joy') {
-        wantAnim = this.actions.dance ? 'dance' : 'wave';
-      } else {
-        wantAnim = this.actions.wave ? 'wave' : (this.actions.talk ? 'talk' : 'idle');
-      }
-    } else if (timeSec < this.gestureUntil) {
-      wantAnim = this.actions[this.gestureType] ? this.gestureType : 'talk';
-    } else if (c.typing) {
-      wantAnim = this.actions.talk ? 'talk' : 'idle';
-    } else {
-      // Natural idle breathing + occasional look-around variation
-      this.idleLookTimer -= dt;
-      if (this.idleLookTimer <= 0) {
-        this.lookAroundUntil = timeSec + 3.2;
-        this.idleLookTimer = 8.0 + Math.random() * 6.0;
-      }
-      if (timeSec < this.lookAroundUntil && this.actions.idle_look) {
-        wantAnim = 'idle_look';
-      }
+    // Keep clean neutral standing clip on mixer so custom Minecraft-inspired Voxel-Pop poses never drift
+    const isAirborne = (c.jumpY || 0) > 1.0 && !isSitting && desiredVehicle === 'none';
+    if (!isAirborne && this.wasAirborne) {
+      this.landingSquash = 1.0;
     }
+    this.wasAirborne = isAirborne;
+    this.landingSquash = Math.max(0, this.landingSquash - dt * 6.5);
 
-    if (!this.actions[wantAnim]) wantAnim = 'idle';
-    this.fadeTo(wantAnim, 0.22, animSpeed, loopOnce);
+    const isEmotingDance = activeEmote && (timeSec * 1000 - activeEmote.startedAtMs < 2400) &&
+      (activeEmote.emote === 'music' || activeEmote.emote === 'sakura' || activeEmote.emote === 'laugh');
+    const isEmotingWave = !isEmotingDance && activeEmote && (timeSec * 1000 - activeEmote.startedAtMs < 2400);
+    const isGestureActive = timeSec < this.gestureUntil;
+    const isTalking = Boolean(c.typing) || (isGestureActive && this.gestureType === 'talk');
+
+    this.fadeTo('idle', 0.16, 1.0, false);
 
     // LOD Mixer Update
     if (this.mixer) {
@@ -816,6 +809,173 @@ class CharacterRigInstance {
           this.mixer.update(this.lodAccumulator);
           this.lodAccumulator = 0;
         }
+      }
+    }
+
+    // Apply Minecraft-inspired Voxel-Pop Kinetic Animation for on-foot citizens & players
+    if (!isSitting && !isCar && !isBike && this.modelGroup && (isPreview || isSelf || distToCam < 820)) {
+      const hasLegs = Boolean(this.bones.LeftUpLeg && this.bones.LeftLeg && this.bones.RightUpLeg && this.bones.RightLeg);
+      const hasArms = Boolean(this.bones.LeftArm && this.bones.LeftForeArm && this.bones.RightArm && this.bones.RightForeArm);
+
+      if (c.moving) {
+        this.stepPhase += dt * (c.sprinting ? 13.0 : 8.2);
+      } else {
+        // Snap gently toward rest phase when halting
+        this.stepPhase = 0;
+      }
+
+      const swing = c.moving ? voxelBeatWave(this.stepPhase, c.sprinting ? 9 : 12) : 0;
+      const bounceUnit = c.moving ? Math.abs(voxelBeatWave(this.stepPhase, 12)) : 0;
+
+      // Living Voxel Head-Snap look-around on idle, reset cleanly when moving
+      if (!c.moving && !isEmotingDance && !isEmotingWave) {
+        this.idleLookTimer -= dt;
+        if (this.idleLookTimer <= 0) {
+          this.lookHoldUntil = timeSec + 1.45;
+          this.idleLookTimer = 2.6 + Math.random() * 2.8;
+          this.lookTargetYaw = (Math.random() - 0.5) * 0.72;
+          this.lookTargetPitch = (Math.random() - 0.5) * 0.22;
+        }
+        if (timeSec > this.lookHoldUntil) {
+          this.lookTargetYaw = 0;
+          this.lookTargetPitch = 0;
+        }
+      } else {
+        this.lookTargetYaw = 0;
+        this.lookTargetPitch = 0;
+      }
+      const headSnapRate = Math.min(1, dt * 15);
+      this.lookYaw += (this.lookTargetYaw - this.lookYaw) * headSnapRate;
+      this.lookPitch += (this.lookTargetPitch - this.lookPitch) * headSnapRate;
+      if (this.bones.Head) {
+        this.bones.Head.rotation.y += this.lookYaw;
+        this.bones.Head.rotation.x += this.lookPitch;
+      }
+
+      if (isAirborne) {
+        // Iconic mid-air voxel leap pose: straight flared arms & scissored jump legs
+        if (hasLegs) {
+          aimBoneToward(this.modelGroup, this.bones.LeftUpLeg, this.bones.LeftLeg, 0.12, -0.80, 0.58);
+          aimBoneToward(this.modelGroup, this.bones.LeftLeg, this.bones.LeftFoot, 0.10, -0.84, 0.52);
+          aimBoneToward(this.modelGroup, this.bones.RightUpLeg, this.bones.RightLeg, -0.12, -0.82, -0.55);
+          aimBoneToward(this.modelGroup, this.bones.RightLeg, this.bones.RightFoot, -0.10, -0.86, -0.48);
+        }
+        if (hasArms && !c.arrested) {
+          aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, 0.65, 0.32, 0.68);
+          aimBoneToward(this.modelGroup, this.bones.LeftForeArm, this.bones.LeftHand, 0.65, 0.38, 0.65);
+          aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, -0.65, 0.32, 0.68);
+          aimBoneToward(this.modelGroup, this.bones.RightForeArm, this.bones.RightHand, -0.65, 0.38, 0.65);
+        }
+        this.avatarHolder.scale.set(0.95, 1.07, 0.95);
+      } else if (c.moving) {
+        // Signature Minecraft stiff-limb stride with snappy quantized arc + unique torso roll & footfall hop
+        const legAng = swing * (c.sprinting ? 1.08 : 0.78);
+        const armAng = -swing * (c.sprinting ? 1.18 : 0.84);
+        const lSin = Math.sin(legAng);
+        const lCos = Math.cos(legAng);
+        const rSin = Math.sin(-legAng);
+        const rCos = Math.cos(-legAng);
+        const armFlare = c.sprinting ? 0.24 : 0.14;
+
+        if (hasLegs) {
+          aimBoneToward(this.modelGroup, this.bones.LeftUpLeg, this.bones.LeftLeg, 0.06, -lCos, lSin);
+          aimBoneToward(this.modelGroup, this.bones.LeftLeg, this.bones.LeftFoot, 0.05, -lCos - 0.04, lSin * 0.94);
+          aimBoneToward(this.modelGroup, this.bones.RightUpLeg, this.bones.RightLeg, -0.06, -rCos, rSin);
+          aimBoneToward(this.modelGroup, this.bones.RightLeg, this.bones.RightFoot, -0.05, -rCos - 0.04, rSin * 0.94);
+        }
+
+        if (hasArms && !c.arrested) {
+          if (c.carryingParcel) {
+            aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, 0.08, -0.22, 0.96);
+            aimBoneToward(this.modelGroup, this.bones.LeftForeArm, this.bones.LeftHand, -0.10, -0.05, 0.98);
+            aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, -0.08, -0.22, 0.96);
+            aimBoneToward(this.modelGroup, this.bones.RightForeArm, this.bones.RightHand, 0.10, -0.05, 0.98);
+          } else {
+            const alSin = Math.sin(armAng);
+            const alCos = Math.cos(armAng);
+            const arSin = Math.sin(-armAng);
+            const arCos = Math.cos(-armAng);
+            aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, armFlare, -alCos, alSin);
+            aimBoneToward(this.modelGroup, this.bones.LeftForeArm, this.bones.LeftHand, armFlare * 0.85, -alCos, alSin + 0.08);
+            aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, -armFlare, -arCos, arSin);
+            aimBoneToward(this.modelGroup, this.bones.RightForeArm, this.bones.RightHand, -armFlare * 0.85, -arCos, arSin + 0.08);
+          }
+        }
+
+        this.avatarHolder.position.y += bounceUnit * (c.sprinting ? 2.35 : 1.35);
+        this.avatarHolder.rotation.x = c.sprinting ? 0.17 : 0.06;
+        this.avatarHolder.rotation.z = swing * (c.sprinting ? 0.06 : 0.038);
+      } else if (isEmotingDance) {
+        // Unique Voxel Shuffle Groove: bouncy synced hip-hops, alternating diagonal arm pumps & head groove
+        const beat = voxelBeatWave(timeSec * 8.5, 10);
+        const hop = Math.abs(Math.sin(timeSec * 8.5));
+        this.avatarHolder.position.y += hop * 2.8;
+        this.avatarHolder.rotation.z = beat * 0.11;
+        if (this.bones.Head) {
+          this.bones.Head.rotation.z += -beat * 0.22;
+          this.bones.Head.rotation.x += Math.sin(timeSec * 17.0) * 0.14;
+        }
+        if (hasArms && !c.arrested) {
+          aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, 0.42, 0.35 + beat * 0.55, 0.45);
+          aimBoneToward(this.modelGroup, this.bones.LeftForeArm, this.bones.LeftHand, 0.32, 0.65 + beat * 0.45, 0.35);
+          aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, -0.42, 0.35 - beat * 0.55, 0.45);
+          aimBoneToward(this.modelGroup, this.bones.RightForeArm, this.bones.RightHand, -0.32, 0.65 - beat * 0.45, 0.35);
+        }
+        if (hasLegs) {
+          aimBoneToward(this.modelGroup, this.bones.LeftUpLeg, this.bones.LeftLeg, 0.14, -0.92, Math.max(0, beat) * 0.48);
+          aimBoneToward(this.modelGroup, this.bones.RightUpLeg, this.bones.RightLeg, -0.14, -0.92, Math.max(0, -beat) * 0.48);
+        }
+      } else if (isEmotingWave || (isGestureActive && this.gestureType === 'wave')) {
+        // Classic Minecraft rapid raised-arm chop wave + friendly hop
+        const chop = voxelBeatWave(timeSec * 13.5, 8);
+        this.avatarHolder.position.y += Math.abs(Math.sin(timeSec * 6.5)) * 1.1;
+        if (hasArms && !c.arrested) {
+          aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, 0.16, -0.96, 0.08);
+          aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, -0.35 - chop * 0.28, 0.62 + chop * 0.26, 0.58);
+          aimBoneToward(this.modelGroup, this.bones.RightForeArm, this.bones.RightHand, -0.32 - chop * 0.35, 0.78 + chop * 0.2, 0.48);
+        }
+      } else if (isTalking) {
+        // Animated voxel chatter: snappy alternating hand gestures + eager head nods
+        const chatBeat = voxelBeatWave(timeSec * 9.5, 10);
+        if (this.bones.Head) {
+          this.bones.Head.rotation.x += Math.sin(timeSec * 11) * 0.14;
+        }
+        if (hasArms && !c.arrested && !c.carryingParcel) {
+          aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, 0.20, -0.58 + chatBeat * 0.22, 0.72);
+          aimBoneToward(this.modelGroup, this.bones.LeftForeArm, this.bones.LeftHand, 0.08, -0.22 + chatBeat * 0.35, 0.92);
+          aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, -0.20, -0.58 - chatBeat * 0.22, 0.72);
+          aimBoneToward(this.modelGroup, this.bones.RightForeArm, this.bones.RightHand, -0.08, -0.22 - chatBeat * 0.35, 0.92);
+        }
+      } else {
+        // Living Voxel Idle: slow floating shoulder swing + rhythmic breathing stretch
+        const armSwayZ = Math.cos(timeSec * 1.9) * 0.06;
+        const armSwayX = 0.15 + (Math.sin(timeSec * 2.1) * 0.045);
+        if (hasLegs) {
+          aimBoneToward(this.modelGroup, this.bones.LeftUpLeg, this.bones.LeftLeg, 0.05, -0.99, 0.02);
+          aimBoneToward(this.modelGroup, this.bones.LeftLeg, this.bones.LeftFoot, 0.05, -0.99, 0.0);
+          aimBoneToward(this.modelGroup, this.bones.RightUpLeg, this.bones.RightLeg, -0.05, -0.99, 0.02);
+          aimBoneToward(this.modelGroup, this.bones.RightLeg, this.bones.RightFoot, -0.05, -0.99, 0.0);
+        }
+        if (hasArms && !c.arrested) {
+          if (c.carryingParcel) {
+            aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, 0.08, -0.24, 0.96);
+            aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, -0.08, -0.24, 0.96);
+          } else {
+            aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, armSwayX, -0.98, 0.05 + armSwayZ);
+            aimBoneToward(this.modelGroup, this.bones.LeftForeArm, this.bones.LeftHand, armSwayX * 0.9, -0.98, 0.10 + armSwayZ);
+            aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, -armSwayX, -0.98, 0.05 - armSwayZ);
+            aimBoneToward(this.modelGroup, this.bones.RightForeArm, this.bones.RightHand, -armSwayX * 0.9, -0.98, 0.10 - armSwayZ);
+          }
+        }
+      }
+
+      // Landing squash-and-stretch + subtle idle voxel breath on avatarHolder
+      if (!isAirborne) {
+        const breathY = (!c.moving && !isEmotingDance) ? Math.sin(timeSec * 2.4) * 0.014 : 0;
+        const sq = this.landingSquash;
+        const scaleY = 1.0 + breathY - sq * 0.14;
+        const scaleXZ = 1.0 - breathY * 0.4 + sq * 0.09;
+        this.avatarHolder.scale.set(scaleXZ, scaleY, scaleXZ);
       }
     }
 

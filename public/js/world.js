@@ -218,6 +218,10 @@ class CitySceneController {
     this.interiorDoorPivots = new Map();
     this.interiorTrain = null;
     this.exteriorDoorPivots = new Map();
+    this.wildlifeDogs = [];
+    this.wildlifeCats = [];
+    this.wildlifePigeons = [];
+    this.wildlifeInsects = [];
 
     this.buildStaticWorld();
   }
@@ -643,8 +647,9 @@ class CitySceneController {
     this.buildTrainOverpass(root);
     this.buildMapExtensions(root, sidewalkMat, grassMat, parkPathMat, asphaltMat);
 
-    // 5. Drifting Sakura Petals InstancedMesh + Walk Target Ring
+    // 5. Drifting Sakura Petals InstancedMesh + Walk Target Ring + Living City Wildlife
     this.buildPetalsAndWalkRing();
+    this.buildCityWildlife(root);
   }
 
   buildAllBuildings(root) {
@@ -1992,6 +1997,9 @@ class CitySceneController {
     // Dynamic accident hazard markers
     this.syncAccidentZones(timeSec, accidents);
 
+    // Living Dogs, Cats, Pigeons & Insects across plazas, parks & water
+    this.updateCityWildlife(dt, timeSec, camX, camZ, themeName, insideState);
+
     // Live Express Train gliding inside Chennai Central Station Platform 1
     if (this.interiorTrain) {
       const it = this.interiorTrain;
@@ -2838,6 +2846,517 @@ class CitySceneController {
       }
 
       addOverheadSign(midX, fy, by + 18, 'சரவணா மொட்டை மாடி உணவகம்', 'SARAVANA TERRACE RESTAURANT & LOUNGE', '#fbbf24', 86);
+    }
+  }
+
+  buildCityWildlife(root) {
+    const dyn = this.engine.dynamicWorldRoot || root;
+    const isSpotClear = (wx, wz) => {
+      for (const b of BUILDINGS) {
+        if (wx >= b.x - 10 && wx <= b.x + b.w + 10 && wz >= b.y - 10 && wz <= b.y + b.h + 10) return false;
+      }
+      return true;
+    };
+
+    const aoGeo = new THREE.CircleGeometry(6.5, 10);
+    const aoMat = new THREE.MeshBasicMaterial({ color: 0x040711, transparent: true, opacity: 0.36, depthWrite: false });
+    const eyeMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.25 });
+    const noseMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.2 });
+    const pinkNoseMat = new THREE.MeshStandardMaterial({ color: 0xfb7185, roughness: 0.35 });
+    const beakMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45 });
+
+    const dogVariants = [
+      { coat: 0xd97706, belly: 0xfef3c7, ear: 0x78350f, collar: 0xef4444 },
+      { coat: 0xf5e6c8, belly: 0xffffff, ear: 0xb45309, collar: 0x38bdf8 },
+      { coat: 0x92400e, belly: 0xfde68a, ear: 0x451a03, collar: 0xf472b6 },
+      { coat: 0x1e293b, belly: 0xd97706, ear: 0x0f172a, collar: 0x22c55e }
+    ];
+
+    const createQuadruped = (kind, palette) => {
+      const grp = new THREE.Group();
+      const shadow = new THREE.Mesh(aoGeo, aoMat);
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.position.y = 0.18;
+      if (kind === 'cat') shadow.scale.setScalar(0.75);
+      grp.add(shadow);
+
+      const coatMat = new THREE.MeshStandardMaterial({ color: palette.coat, roughness: 0.72 });
+      const bellyMat = new THREE.MeshStandardMaterial({ color: palette.belly, roughness: 0.76 });
+      const earMat = new THREE.MeshStandardMaterial({ color: palette.ear, roughness: 0.68 });
+      const bodyPivot = new THREE.Group();
+      grp.add(bodyPivot);
+
+      const isDog = kind === 'dog';
+      const torsoW = isDog ? 6.6 : 4.8;
+      const torsoH = isDog ? 5.2 : 4.2;
+      const torsoL = isDog ? 12.0 : 10.6;
+      const legH = isDog ? 5.2 : 4.2;
+      const bodyBaseY = legH + torsoH * 0.5;
+
+      // Voxel-crafted torso & belly stripe
+      this.addBox(bodyPivot, 0, bodyBaseY, 0, torsoW, torsoH, torsoL, coatMat, true, true);
+      this.addBox(bodyPivot, 0, bodyBaseY - torsoH * 0.34, 0, torsoW * 0.76, torsoH * 0.36, torsoL * 0.86, bellyMat, false, false);
+
+      if (isDog) {
+        const colMat = new THREE.MeshStandardMaterial({ color: palette.collar, roughness: 0.4 });
+        this.addBox(bodyPivot, 0, bodyBaseY + 0.5, torsoL * 0.38, torsoW + 0.7, torsoH + 0.5, 1.5, colMat, false, false);
+      }
+
+      // Head pivot at neck
+      const headPivot = new THREE.Group();
+      headPivot.position.set(0, bodyBaseY + torsoH * 0.42, torsoL * 0.46);
+      bodyPivot.add(headPivot);
+
+      const headS = isDog ? 5.4 : 4.6;
+      this.addBox(headPivot, 0, headS * 0.35, headS * 0.25, headS, headS * 0.9, headS * 0.95, coatMat, true, true);
+      if (isDog) {
+        this.addBox(headPivot, 0, headS * 0.14, headS * 0.78, 3.2, 2.4, 2.8, bellyMat, false, false);
+        this.addBox(headPivot, 0, headS * 0.28, headS * 1.06, 1.4, 1.0, 0.8, noseMat, false, false);
+        for (const sx of [-1, 1]) {
+          this.addBox(headPivot, sx * (headS * 0.52), headS * 0.34, headS * 0.1, 1.1, 3.2, 1.8, earMat, false, false);
+          this.addBox(headPivot, sx * 1.45, headS * 0.48, headS * 0.72, 0.8, 0.9, 0.4, eyeMat, false, false);
+        }
+      } else {
+        // Cat triangular pointed ears & sleek whiskers nose
+        this.addBox(headPivot, 0, headS * 0.16, headS * 0.72, 2.4, 1.5, 1.4, bellyMat, false, false);
+        this.addBox(headPivot, 0, headS * 0.24, headS * 0.86, 0.9, 0.65, 0.5, pinkNoseMat, false, false);
+        for (const sx of [-1, 1]) {
+          const ear = new THREE.Mesh(new THREE.ConeGeometry(1.15, 2.4, 4), earMat);
+          ear.position.set(sx * 1.55, headS * 0.92, headS * 0.15);
+          ear.rotation.y = Math.PI / 4;
+          ear.rotation.z = -sx * 0.15;
+          headPivot.add(ear);
+          this.addBox(headPivot, sx * 1.2, headS * 0.44, headS * 0.72, 0.8, 0.75, 0.35, eyeMat, false, false);
+        }
+      }
+
+      // Tail pivot
+      const tailPivot = new THREE.Group();
+      tailPivot.position.set(0, bodyBaseY + torsoH * 0.25, -torsoL * 0.48);
+      bodyPivot.add(tailPivot);
+      if (isDog) {
+        const tailSeg = this.addBox(tailPivot, 0, 1.8, -1.6, 1.4, 4.2, 1.4, coatMat, false, false);
+        tailSeg.rotation.x = -0.55;
+      } else {
+        const tailLow = this.addBox(tailPivot, 0, 2.2, -1.2, 1.0, 4.6, 1.0, coatMat, false, false);
+        tailLow.rotation.x = -0.35;
+        const tailTip = this.addBox(tailPivot, 0, 5.1, -2.0, 0.9, 3.2, 0.9, bellyMat, false, false);
+        tailTip.rotation.x = 0.28;
+      }
+
+      // 4 shoulder/hip-pivoted voxel legs
+      const makeLeg = (lx, lz) => {
+        const lp = new THREE.Group();
+        lp.position.set(lx, legH, lz);
+        const legMesh = this.addBox(lp, 0, -legH * 0.5, 0, isDog ? 1.7 : 1.25, legH, isDog ? 1.7 : 1.25, coatMat, true, false);
+        this.addBox(lp, 0, -legH + 0.55, 0.2, isDog ? 1.75 : 1.3, 1.1, isDog ? 2.0 : 1.5, bellyMat, false, false);
+        legMesh.castShadow = false;
+        grp.add(lp);
+        return lp;
+      };
+      const legs = {
+        fl: makeLeg(torsoW * 0.34, torsoL * 0.34),
+        fr: makeLeg(-torsoW * 0.34, torsoL * 0.34),
+        bl: makeLeg(torsoW * 0.34, -torsoL * 0.34),
+        br: makeLeg(-torsoW * 0.34, -torsoL * 0.34)
+      };
+
+      dyn.add(grp);
+      return { grp, bodyPivot, headPivot, tailPivot, legs, bodyBaseY };
+    };
+
+    // 1. Place 12 Friendly Dogs across Plazas, Parks, Central Crossing & Residential Sidewalks
+    const dogRoutes = [
+      { cx: 295, cz: 312, rx: 68, rz: 16, speed: 0.52, sitter: false },
+      { cx: 745, cz: 306, rx: 48, rz: 12, speed: 0.48, sitter: true },
+      { cx: 905, cz: 318, rx: 52, rz: 14, speed: 0.55, sitter: false },
+      { cx: 430, cz: 1185, rx: 85, rz: 32, speed: 0.58, sitter: false },
+      { cx: 615, cz: 1255, rx: 62, rz: 36, speed: 0.50, sitter: false },
+      { cx: 590, cz: 940, rx: 54, rz: 28, speed: 0.44, sitter: true },
+      { cx: 1350, cz: 332, rx: 85, rz: 24, speed: 0.52, sitter: false },
+      { cx: 1680, cz: 615, rx: 72, rz: 18, speed: 0.48, sitter: false },
+      { cx: 1245, cz: 865, rx: 64, rz: 20, speed: 0.54, sitter: false },
+      { cx: 1625, cz: 865, rx: 74, rz: 22, speed: 0.50, sitter: false },
+      { cx: 6365, cz: 345, rx: 95, rz: 48, speed: 0.56, sitter: false },
+      { cx: 6540, cz: 465, rx: 75, rz: 42, speed: 0.46, sitter: true }
+    ];
+    dogRoutes.forEach((rt, idx) => {
+      if (!isSpotClear(rt.cx, rt.cz)) return;
+      const rig = createQuadruped('dog', dogVariants[idx % dogVariants.length]);
+      this.wildlifeDogs.push({ ...rig, ...rt, phase: idx * 1.37, prevX: rt.cx, prevZ: rt.cz, sitBlend: rt.sitter ? 1 : 0 });
+    });
+
+    // 2. Place 12 Sleek Cats along Temple Courtyard, Shop Sidewalks, Alleys & Park
+    const catVariants = [
+      { coat: 0xea580c, belly: 0xffedd5, ear: 0xc2410c },
+      { coat: 0x0f172a, belly: 0xf8fafc, ear: 0x1e293b },
+      { coat: 0xfef3c7, belly: 0xffffff, ear: 0x92400e },
+      { coat: 0x64748b, belly: 0xe2e8f0, ear: 0x334155 }
+    ];
+    const catRoutes = [
+      { cx: 145, cz: 302, rx: 28, rz: 10, speed: 0.38, loaf: true },
+      { cx: 622, cz: 298, rx: 32, rz: 10, speed: 0.42, loaf: false },
+      { cx: 995, cz: 295, rx: 30, rz: 12, speed: 0.40, loaf: true },
+      { cx: 340, cz: 1095, rx: 45, rz: 16, speed: 0.44, loaf: false },
+      { cx: 525, cz: 1065, rx: 42, rz: 18, speed: 0.36, loaf: true },
+      { cx: 1215, cz: 330, rx: 44, rz: 14, speed: 0.45, loaf: false },
+      { cx: 1525, cz: 330, rx: 52, rz: 16, speed: 0.39, loaf: false },
+      { cx: 1820, cz: 615, rx: 48, rz: 14, speed: 0.41, loaf: true },
+      { cx: 1425, cz: 865, rx: 46, rz: 14, speed: 0.43, loaf: false },
+      { cx: 1920, cz: 865, rx: 40, rz: 16, speed: 0.37, loaf: true },
+      { cx: 6320, cz: 520, rx: 55, rz: 28, speed: 0.42, loaf: false },
+      { cx: 6450, cz: 265, rx: 40, rz: 18, speed: 0.35, loaf: true }
+    ];
+    catRoutes.forEach((rt, idx) => {
+      if (!isSpotClear(rt.cx, rt.cz)) return;
+      const rig = createQuadruped('cat', catVariants[idx % catVariants.length]);
+      this.wildlifeCats.push({ ...rig, ...rt, phase: idx * 1.91, prevX: rt.cx, prevZ: rt.cz });
+    });
+
+    // 3. Build 26 City Pigeons & Temple Doves (Walk/Peck + Reactive Flight Flocks)
+    const pigeonBodyMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.72 });
+    const pigeonWingMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.68 });
+    const pigeonNeckMat = new THREE.MeshStandardMaterial({ color: 0x14b8a6, metalness: 0.35, roughness: 0.4 });
+    const doveMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.65 });
+    const pigeonFlocks = [
+      { cx: 260, cz: 314, count: 6 },
+      { cx: 455, cz: 314, count: 4 },
+      { cx: 810, cz: 312, count: 6 },
+      { cx: 380, cz: 1165, count: 5 },
+      { cx: 6390, cz: 390, count: 5 }
+    ];
+    let pIdx = 0;
+    for (const flock of pigeonFlocks) {
+      for (let i = 0; i < flock.count; i++) {
+        const homeX = flock.cx + Math.cos(i * 1.45) * (18 + (i % 3) * 14);
+        const homeZ = flock.cz + Math.sin(i * 1.75) * (12 + (i % 2) * 10);
+        if (!isSpotClear(homeX, homeZ)) continue;
+
+        const isDove = pIdx % 5 === 0;
+        const pGrp = new THREE.Group();
+        const shadow = new THREE.Mesh(aoGeo, aoMat);
+        shadow.rotation.x = -Math.PI / 2;
+        shadow.scale.setScalar(0.38);
+        shadow.position.y = 0.14;
+        pGrp.add(shadow);
+
+        const bodyPivot = new THREE.Group();
+        pGrp.add(bodyPivot);
+        const bMat = isDove ? doveMat : pigeonBodyMat;
+        const wMat = isDove ? doveMat : pigeonWingMat;
+        this.addBox(bodyPivot, 0, 2.5, 0, 2.5, 2.3, 4.2, bMat, true, false);
+        this.addBox(bodyPivot, 0, 3.0, -2.5, 1.8, 0.6, 2.0, wMat, false, false);
+        if (!isDove) {
+          this.addBox(bodyPivot, 0, 3.6, 1.35, 2.2, 1.0, 1.4, pigeonNeckMat, false, false);
+        }
+
+        const headPivot = new THREE.Group();
+        headPivot.position.set(0, 3.8, 1.7);
+        bodyPivot.add(headPivot);
+        this.addBox(headPivot, 0, 0.7, 0.25, 1.7, 1.6, 1.7, bMat, false, false);
+        this.addBox(headPivot, 0, 0.6, 1.45, 0.55, 0.45, 1.1, beakMat, false, false);
+
+        const leftWing = new THREE.Group();
+        leftWing.position.set(1.3, 3.2, 0.2);
+        this.addBox(leftWing, 1.5, 0, -0.3, 3.0, 0.35, 2.8, wMat, false, false);
+        bodyPivot.add(leftWing);
+
+        const rightWing = new THREE.Group();
+        rightWing.position.set(-1.3, 3.2, 0.2);
+        this.addBox(rightWing, -1.5, 0, -0.3, 3.0, 0.35, 2.8, wMat, false, false);
+        bodyPivot.add(rightWing);
+
+        dyn.add(pGrp);
+        this.wildlifePigeons.push({
+          grp: pGrp,
+          shadow,
+          bodyPivot,
+          headPivot,
+          leftWing,
+          rightWing,
+          homeX,
+          homeZ,
+          x: homeX,
+          z: homeZ,
+          flyHeight: 0,
+          flyUntil: 0,
+          peckTimer: 1.5 + (pIdx % 5) * 0.7,
+          phase: pIdx * 1.13
+        });
+        pIdx++;
+      }
+    }
+
+    // 4. Insects: 20 Butterflies, 10 Iridescent Dragonflies over Water & 28 Fireflies
+    const bflyColors = [0xfacc15, 0xf97316, 0x38bdf8, 0xf472b6, 0xa855f7];
+    const bflyMats = bflyColors.map((hex) =>
+      new THREE.MeshStandardMaterial({ color: hex, emissive: hex, emissiveIntensity: 0.25, side: THREE.DoubleSide, roughness: 0.35 })
+    );
+    const wingPlaneGeo = new THREE.PlaneGeometry(1.7, 1.4);
+    const bflySpots = [
+      [340, 1120], [560, 1220], [600, 920], [720, 1060], [920, 1280],
+      [280, 305], [760, 305], [1350, 330], [1680, 615], [6360, 360],
+      [6520, 440], [6410, 260], [450, 1290], [640, 1340], [1260, 860],
+      [1580, 860], [6290, 470], [6600, 320], [220, 315], [910, 325]
+    ];
+    bflySpots.forEach(([bx, bz], i) => {
+      const grp = new THREE.Group();
+      const mat = bflyMats[i % bflyMats.length];
+      const lw = new THREE.Group();
+      const lwMesh = new THREE.Mesh(wingPlaneGeo, mat);
+      lwMesh.rotation.x = -Math.PI / 2;
+      lwMesh.position.x = 0.85;
+      lw.add(lwMesh);
+      const rw = new THREE.Group();
+      const rwMesh = new THREE.Mesh(wingPlaneGeo, mat);
+      rwMesh.rotation.x = -Math.PI / 2;
+      rwMesh.position.x = -0.85;
+      rw.add(rwMesh);
+      grp.add(lw, rw);
+      dyn.add(grp);
+      this.wildlifeInsects.push({ kind: 'butterfly', grp, lw, rw, cx: bx, cz: bz, phase: i * 1.42 });
+    });
+
+    const dfBodyMat = new THREE.MeshStandardMaterial({ color: 0x06b6d4, emissive: 0x0891b2, emissiveIntensity: 0.35, metalness: 0.5 });
+    const dfWingMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.7, side: THREE.DoubleSide });
+    const dfWingGeo = new THREE.PlaneGeometry(2.4, 0.55);
+    const dfSpots = [
+      [740, 1210], [820, 1260], [770, 1160], [860, 1210],
+      [600, 4690], [1150, 4700], [1800, 4680], [2350, 4710], [2950, 4690], [3600, 4700]
+    ];
+    dfSpots.forEach(([dx, dz], i) => {
+      const grp = new THREE.Group();
+      this.addBox(grp, 0, 0, 0, 0.5, 0.5, 4.2, dfBodyMat, false, false);
+      const lw = new THREE.Group();
+      lw.position.set(0, 0.35, 0.4);
+      const lwMesh = new THREE.Mesh(dfWingGeo, dfWingMat);
+      lwMesh.rotation.x = -Math.PI / 2;
+      lwMesh.position.x = 1.3;
+      lw.add(lwMesh);
+      const rw = new THREE.Group();
+      rw.position.set(0, 0.35, 0.4);
+      const rwMesh = new THREE.Mesh(dfWingGeo, dfWingMat);
+      rwMesh.rotation.x = -Math.PI / 2;
+      rwMesh.position.x = -1.3;
+      rw.add(rwMesh);
+      grp.add(lw, rw);
+      dyn.add(grp);
+      this.wildlifeInsects.push({ kind: 'dragonfly', grp, lw, rw, cx: dx, cz: dz, phase: i * 1.83 });
+    });
+
+    const ffGeo = new THREE.SphereGeometry(0.65, 6, 6);
+    this.fireflySharedMat = new THREE.MeshBasicMaterial({ color: 0xd9f99d, transparent: true, opacity: 0.85 });
+    const ffSpots = [
+      [330, 1140], [490, 1220], [590, 960], [660, 1280], [760, 1130], [860, 1320],
+      [210, 315], [440, 315], [760, 310], [930, 320], [1260, 860], [1560, 860],
+      [1350, 340], [1680, 620], [6340, 350], [6480, 420], [6560, 300], [6290, 510],
+      [900, 4680], [1400, 4700], [2100, 4685], [2750, 4695], [520, 1360], [790, 990],
+      [410, 960], [1840, 865], [1490, 330], [6420, 540]
+    ];
+    ffSpots.forEach(([fx, fz], i) => {
+      const m = new THREE.Mesh(ffGeo, this.fireflySharedMat);
+      dyn.add(m);
+      this.wildlifeInsects.push({ kind: 'firefly', grp: m, cx: fx, cz: fz, phase: i * 1.19 });
+    });
+  }
+
+  updateCityWildlife(dt, timeSec, camX, camZ, themeName, insideState) {
+    const insideOpaqueFloor = Boolean(insideState && insideState.buildingId && (insideState.floor || 0) < 4);
+
+    // Animate Dogs
+    for (const d of this.wildlifeDogs) {
+      const dist = Math.hypot(d.cx - camX, d.cz - camZ);
+      if (insideOpaqueFloor || dist > 1050) {
+        d.grp.visible = false;
+        continue;
+      }
+      d.grp.visible = true;
+
+      const tCycle = (timeSec * 0.42 + d.phase) % 9.0;
+      const isSittingPause = d.sitter || tCycle > 6.6;
+      d.sitBlend += ((isSittingPause ? 1 : 0) - d.sitBlend) * Math.min(1, dt * 6);
+
+      if (!isSittingPause) {
+        const ang = timeSec * d.speed + d.phase;
+        const nx = d.cx + Math.cos(ang) * d.rx;
+        const nz = d.cz + Math.sin(ang * 1.2) * d.rz;
+        const vx = nx - d.prevX;
+        const vz = nz - d.prevZ;
+        if (Math.hypot(vx, vz) > 0.01) {
+          d.grp.rotation.y = Math.atan2(vx, vz);
+        }
+        d.prevX = nx;
+        d.prevZ = nz;
+        const gy = getGroundHeight(nx, nz);
+        const hop = Math.abs(Math.sin(timeSec * 10.5 + d.phase)) * 0.65;
+        d.grp.position.set(nx, gy, nz);
+        d.bodyPivot.position.y = hop;
+        d.bodyPivot.rotation.x = 0;
+
+        // Crisp Minecraft-style 4-legged diagonal trot
+        const trot = Math.sin(timeSec * 10.5 + d.phase) * 0.65;
+        d.legs.fl.rotation.x = trot;
+        d.legs.br.rotation.x = trot;
+        d.legs.fr.rotation.x = -trot;
+        d.legs.bl.rotation.x = -trot;
+      } else {
+        const gy = getGroundHeight(d.prevX, d.prevZ);
+        d.grp.position.set(d.prevX, gy, d.prevZ);
+        d.bodyPivot.position.y = -d.sitBlend * 1.1;
+        d.bodyPivot.rotation.x = -d.sitBlend * 0.34;
+        d.legs.fl.rotation.x = 0;
+        d.legs.fr.rotation.x = 0;
+        d.legs.bl.rotation.x = d.sitBlend * 0.85;
+        d.legs.br.rotation.x = d.sitBlend * 0.85;
+      }
+
+      // Friendly head curiosity + excited wag when camera/player is nearby!
+      const nearBonus = dist < 130 ? 2.2 : 1.0;
+      d.tailPivot.rotation.z = Math.sin(timeSec * 12.0 * nearBonus + d.phase) * 0.62;
+      d.headPivot.rotation.y = Math.sin(timeSec * 1.8 + d.phase) * 0.28;
+      d.headPivot.rotation.z = Math.sin(timeSec * 1.1 + d.phase) * 0.10;
+    }
+
+    // Animate Cats
+    for (const c of this.wildlifeCats) {
+      const dist = Math.hypot(c.cx - camX, c.cz - camZ);
+      if (insideOpaqueFloor || dist > 1020) {
+        c.grp.visible = false;
+        continue;
+      }
+      c.grp.visible = true;
+
+      if (c.loaf) {
+        const gy = getGroundHeight(c.cx, c.cz);
+        c.grp.position.set(c.cx, gy, c.cz);
+        c.bodyPivot.position.y = -2.2;
+        for (const k of ['fl', 'fr', 'bl', 'br']) c.legs[k].rotation.x = 1.25;
+      } else {
+        const ang = timeSec * c.speed + c.phase;
+        const nx = c.cx + Math.cos(ang) * c.rx;
+        const nz = c.cz + Math.sin(ang) * c.rz;
+        const vx = nx - c.prevX;
+        const vz = nz - c.prevZ;
+        if (Math.hypot(vx, vz) > 0.01) {
+          c.grp.rotation.y = Math.atan2(vx, vz);
+        }
+        c.prevX = nx;
+        c.prevZ = nz;
+        const gy = getGroundHeight(nx, nz);
+        c.grp.position.set(nx, gy, nz);
+        c.bodyPivot.position.y = Math.abs(Math.sin(timeSec * 6.5 + c.phase)) * 0.35;
+        const prowl = Math.sin(timeSec * 6.5 + c.phase) * 0.52;
+        c.legs.fl.rotation.x = prowl;
+        c.legs.br.rotation.x = prowl;
+        c.legs.fr.rotation.x = -prowl;
+        c.legs.bl.rotation.x = -prowl;
+      }
+      // Graceful slow S-tail sway & curious head tilt
+      c.tailPivot.rotation.z = Math.sin(timeSec * 3.1 + c.phase) * 0.42;
+      c.headPivot.rotation.y = Math.sin(timeSec * 1.4 + c.phase) * 0.32;
+    }
+
+    // Animate Pigeons (Ground Strut + Peck ↔ Startle Takeoff Flight!)
+    for (const p of this.wildlifePigeons) {
+      const dist = Math.hypot(p.x - camX, p.z - camZ);
+      if (insideOpaqueFloor || dist > 980) {
+        p.grp.visible = false;
+        continue;
+      }
+      p.grp.visible = true;
+
+      // Startle into air when player/camera walks close or periodic flutter
+      if (p.flyUntil < timeSec && dist < 85 && Math.sin(timeSec * 3 + p.phase) > 0.4) {
+        p.flyUntil = timeSec + 4.2 + (p.phase % 1.8);
+      }
+
+      if (timeSec < p.flyUntil) {
+        const rem = p.flyUntil - timeSec;
+        const arc = Math.sin(Math.min(1, rem / 4.2) * Math.PI);
+        p.flyHeight = 8 + arc * 52;
+        const flyAng = timeSec * 1.9 + p.phase;
+        const nx = p.homeX + Math.cos(flyAng) * 58;
+        const nz = p.homeZ + Math.sin(flyAng) * 44;
+        p.grp.rotation.y = Math.atan2(nx - p.x, nz - p.z);
+        p.x = nx;
+        p.z = nz;
+        const gy = getGroundHeight(nx, nz);
+        p.grp.position.set(nx, gy + p.flyHeight, nz);
+        p.shadow.position.y = -p.flyHeight + 0.14;
+        p.bodyPivot.rotation.x = -0.18;
+        const flap = Math.sin(timeSec * 30.0 + p.phase) * 0.92;
+        p.leftWing.rotation.z = flap;
+        p.rightWing.rotation.z = -flap;
+        p.headPivot.position.z = 1.7;
+      } else {
+        const walkAng = timeSec * 0.55 + p.phase;
+        const nx = p.homeX + Math.cos(walkAng) * 14;
+        const nz = p.homeZ + Math.sin(walkAng * 1.3) * 10;
+        p.grp.rotation.y = Math.atan2(nx - p.x, nz - p.z);
+        p.x = nx;
+        p.z = nz;
+        const gy = getGroundHeight(nx, nz);
+        p.grp.position.set(nx, gy, nz);
+        p.shadow.position.y = 0.14;
+        p.leftWing.rotation.z = -0.08;
+        p.rightWing.rotation.z = 0.08;
+
+        // Characteristic pigeon head-bobbing + rapid seed-peck dip every few seconds
+        const peckMod = (timeSec * 1.1 + p.phase) % 5.0;
+        if (peckMod > 4.2) {
+          p.bodyPivot.rotation.x = 0.48 + Math.sin(timeSec * 22) * 0.22;
+        } else {
+          p.bodyPivot.rotation.x = 0;
+          p.headPivot.position.z = 1.7 + Math.sin(timeSec * 12 + p.phase) * 0.45;
+        }
+      }
+    }
+
+    // Animate Insects: Butterflies, Dragonflies & Fireflies
+    const isNightish = themeName === 'night' || themeName === 'sunset';
+    if (this.fireflySharedMat) {
+      this.fireflySharedMat.opacity = themeName === 'night' ? 0.92 : themeName === 'sunset' ? 0.65 : 0.15;
+    }
+
+    for (const ins of this.wildlifeInsects) {
+      const dist = Math.hypot(ins.cx - camX, ins.cz - camZ);
+      if (insideOpaqueFloor || dist > 860) {
+        ins.grp.visible = false;
+        continue;
+      }
+      if (ins.kind === 'firefly' && !isNightish && Math.sin(timeSec + ins.phase) < 0.2) {
+        ins.grp.visible = false;
+        continue;
+      }
+      ins.grp.visible = true;
+      const baseG = getGroundHeight(ins.cx, ins.cz);
+
+      if (ins.kind === 'butterfly') {
+        const bx = ins.cx + Math.sin(timeSec * 1.4 + ins.phase) * 24;
+        const bz = ins.cz + Math.sin(timeSec * 2.1 + ins.phase) * 18;
+        const by = baseG + 14 + Math.sin(timeSec * 3.2 + ins.phase) * 6;
+        ins.grp.position.set(bx, by, bz);
+        ins.grp.rotation.y = Math.atan2(Math.cos(timeSec * 1.4 + ins.phase) * 24, Math.cos(timeSec * 2.1 + ins.phase) * 36);
+        const flap = Math.sin(timeSec * 24.0 + ins.phase) * 0.95;
+        ins.lw.rotation.z = flap;
+        ins.rw.rotation.z = -flap;
+      } else if (ins.kind === 'dragonfly') {
+        const dx = ins.cx + Math.cos(timeSec * 2.4 + ins.phase) * 34;
+        const dz = ins.cz + Math.sin(timeSec * 3.6 + ins.phase) * 22;
+        const dy = Math.max(baseG, 4.5) + 7.5 + Math.sin(timeSec * 4.2 + ins.phase) * 2.5;
+        ins.grp.position.set(dx, dy, dz);
+        ins.grp.rotation.y = Math.atan2(-Math.sin(timeSec * 2.4 + ins.phase) * 34, Math.cos(timeSec * 3.6 + ins.phase) * 33);
+        const buzz = Math.sin(timeSec * 42.0 + ins.phase) * 0.45;
+        ins.lw.rotation.z = buzz;
+        ins.rw.rotation.z = -buzz;
+      } else {
+        const fx = ins.cx + Math.sin(timeSec * 0.8 + ins.phase) * 28;
+        const fz = ins.cz + Math.cos(timeSec * 0.95 + ins.phase) * 24;
+        const fy = baseG + 11 + Math.sin(timeSec * 1.7 + ins.phase) * 5;
+        ins.grp.position.set(fx, fy, fz);
+        const pulse = (isNightish ? 0.9 : 0.45) * (0.55 + 0.45 * Math.sin(timeSec * 3.8 + ins.phase));
+        ins.grp.scale.setScalar(pulse);
+      }
     }
   }
 }
