@@ -363,7 +363,7 @@ function voxelBeatWave(phase, stepsPerHalf = 8) {
   return Math.tanh(Math.sin(blended) * 2.4) / Math.tanh(2.4);
 }
 
-const SHARED_VOXEL_PUFF_GEO = new THREE.BoxGeometry(2.1, 2.1, 2.1);
+const SHARED_VOXEL_PUFF_GEO = new THREE.BoxGeometry(2.7, 2.7, 2.7);
 const SHARED_CHAR_RING_GEO = new THREE.RingGeometry(11.5, 14.0, 24);
 const SHARED_CHAR_AO_GEO = new THREE.CircleGeometry(10.5, 14);
 const SHARED_CHAR_AO_MAT = new THREE.MeshBasicMaterial({ color: 0x040711, transparent: true, opacity: 0.42, depthWrite: false });
@@ -937,27 +937,31 @@ class CharacterRigInstance {
         }
 
         if (c.moving) {
-          // Bold Minecraft stiff-limb stride: huge 66°-84° straight-leg & straight-arm swing + bouncy voxel hop
-          const legAng = swing * (c.sprinting ? 1.38 : 1.08);
-          const armAng = -swing * (c.sprinting ? 1.44 : 1.14);
+          // Authentic Minecraft ModelBiped stride: crisp 36° walk / 50° sprint legs + wide 50°/68° straight-arm swing!
+          const stepWave = voxelBeatWave(this.stepPhase, c.sprinting ? 5 : 6);
+          const legAng = stepWave * (c.sprinting ? 0.86 : 0.62);
+          const armAng = -stepWave * (c.sprinting ? 1.18 : 0.88);
           const lSin = Math.sin(legAng);
           const lCos = Math.cos(legAng);
           const rSin = Math.sin(-legAng);
           const rCos = Math.cos(-legAng);
-          const armFlare = c.sprinting ? 0.30 : 0.22;
+          const armFlare = c.sprinting ? 0.34 : 0.28;
 
           if (hasLegs) {
-            aimBoneToward(this.modelGroup, this.bones.LeftUpLeg, this.bones.LeftLeg, 0.08, -lCos, lSin);
-            aimBoneToward(this.modelGroup, this.bones.LeftLeg, this.bones.LeftFoot, 0.07, -lCos, lSin);
-            aimBoneToward(this.modelGroup, this.bones.RightUpLeg, this.bones.RightLeg, -0.08, -rCos, rSin);
-            aimBoneToward(this.modelGroup, this.bones.RightLeg, this.bones.RightFoot, -0.07, -rCos, rSin);
+            // Keep lower leg neatly aligned with light trailing knee relief (zero awkward splits!)
+            const lShinLag = legAng < 0 ? -0.18 : 0.04;
+            const rShinLag = -legAng < 0 ? -0.18 : 0.04;
+            aimBoneToward(this.modelGroup, this.bones.LeftUpLeg, this.bones.LeftLeg, 0.10, -lCos, lSin);
+            aimBoneToward(this.modelGroup, this.bones.LeftLeg, this.bones.LeftFoot, 0.09, -Math.cos(legAng + lShinLag), Math.sin(legAng + lShinLag));
+            aimBoneToward(this.modelGroup, this.bones.RightUpLeg, this.bones.RightLeg, -0.10, -rCos, rSin);
+            aimBoneToward(this.modelGroup, this.bones.RightLeg, this.bones.RightFoot, -0.09, -Math.cos(-legAng + rShinLag), Math.sin(-legAng + rShinLag));
           }
 
           if (hasArms && !c.arrested) {
             if (c.carryingParcel) {
-              aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, 0.08, -0.18, 0.98);
+              aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, 0.10, -0.18, 0.98);
               aimBoneToward(this.modelGroup, this.bones.LeftForeArm, this.bones.LeftHand, -0.10, 0.02, 0.99);
-              aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, -0.08, -0.18, 0.98);
+              aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, -0.10, -0.18, 0.98);
               aimBoneToward(this.modelGroup, this.bones.RightForeArm, this.bones.RightHand, 0.10, 0.02, 0.99);
             } else {
               const alSin = Math.sin(armAng);
@@ -965,15 +969,15 @@ class CharacterRigInstance {
               const arSin = Math.sin(-armAng);
               const arCos = Math.cos(-armAng);
               aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, armFlare, -alCos, alSin);
-              aimBoneToward(this.modelGroup, this.bones.LeftForeArm, this.bones.LeftHand, armFlare * 0.95, -alCos, alSin);
+              aimBoneToward(this.modelGroup, this.bones.LeftForeArm, this.bones.LeftHand, armFlare * 0.85, -alCos, alSin + 0.14);
               aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, -armFlare, -arCos, arSin);
-              aimBoneToward(this.modelGroup, this.bones.RightForeArm, this.bones.RightHand, -armFlare * 0.95, -arCos, arSin);
+              aimBoneToward(this.modelGroup, this.bones.RightForeArm, this.bones.RightHand, -armFlare * 0.85, -arCos, arSin + 0.14);
             }
           }
 
-          this.avatarHolder.position.y += bounceUnit * (c.sprinting ? 4.6 : 3.1);
-          this.avatarHolder.rotation.x = c.sprinting ? 0.30 : 0.12;
-          this.avatarHolder.rotation.z = swing * (c.sprinting ? 0.13 : 0.09);
+          this.avatarHolder.position.y += bounceUnit * (c.sprinting ? 4.0 : 2.5);
+          this.avatarHolder.rotation.x = c.sprinting ? 0.24 : 0.09;
+          this.avatarHolder.rotation.z = stepWave * (c.sprinting ? 0.11 : 0.07);
         } else if (isEmotingDance) {
           const beat = voxelBeatWave(timeSec * 9.0, 8);
           const hop = Math.abs(Math.sin(timeSec * 9.0));
@@ -1020,28 +1024,29 @@ class CharacterRigInstance {
             aimBoneToward(this.modelGroup, this.bones.RightForeArm, this.bones.RightHand, -0.12, -0.16 - chatBeat * 0.42, 0.95);
           }
         } else {
-          // Bold Living Voxel-Bounce Idle (visible buoyant bounce, wide outstretched swaying arms & playful torso sway!)
-          const idleBeat = voxelBeatWave(timeSec * 3.8, 10);
-          const armFloatX = 0.32 + Math.sin(timeSec * 3.8) * 0.11;
-          const armSwingZ = idleBeat * 0.28;
-          this.avatarHolder.position.y += Math.abs(Math.sin(timeSec * 3.8)) * 1.65;
-          this.avatarHolder.rotation.z = Math.sin(timeSec * 1.9) * 0.045;
+          // Unmistakable Stylized Minecraft/Voxel Adventurer Idle: wide poised arms, bouncy rhythm & snappy head-turns!
+          const idleBeat = voxelBeatWave(timeSec * 4.4, 7);
+          const armFloatX = 0.54 + Math.sin(timeSec * 4.4) * 0.12;
+          const armSwingZ = idleBeat * 0.30;
+          this.avatarHolder.position.y += Math.abs(Math.sin(timeSec * 4.4)) * 2.1;
+          this.avatarHolder.rotation.z = idleBeat * 0.055;
 
           if (hasLegs) {
-            aimBoneToward(this.modelGroup, this.bones.LeftUpLeg, this.bones.LeftLeg, 0.12, -0.98, 0.06);
-            aimBoneToward(this.modelGroup, this.bones.LeftLeg, this.bones.LeftFoot, 0.12, -0.99, 0.02);
-            aimBoneToward(this.modelGroup, this.bones.RightUpLeg, this.bones.RightLeg, -0.12, -0.98, 0.06);
-            aimBoneToward(this.modelGroup, this.bones.RightLeg, this.bones.RightFoot, -0.12, -0.99, 0.02);
+            aimBoneToward(this.modelGroup, this.bones.LeftUpLeg, this.bones.LeftLeg, 0.16, -0.96, 0.16);
+            aimBoneToward(this.modelGroup, this.bones.LeftLeg, this.bones.LeftFoot, 0.15, -0.98, 0.04);
+            aimBoneToward(this.modelGroup, this.bones.RightUpLeg, this.bones.RightLeg, -0.16, -0.96, -0.12);
+            aimBoneToward(this.modelGroup, this.bones.RightLeg, this.bones.RightFoot, -0.15, -0.98, -0.06);
           }
           if (hasArms && !c.arrested) {
             if (c.carryingParcel) {
-              aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, 0.08, -0.22, 0.96);
-              aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, -0.08, -0.22, 0.96);
+              aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, 0.10, -0.22, 0.96);
+              aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, -0.10, -0.22, 0.96);
             } else {
-              aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, armFloatX, -0.90, 0.18 + armSwingZ);
-              aimBoneToward(this.modelGroup, this.bones.LeftForeArm, this.bones.LeftHand, armFloatX * 0.92, -0.84, 0.32 + armSwingZ);
-              aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, -armFloatX, -0.90, 0.18 - armSwingZ);
-              aimBoneToward(this.modelGroup, this.bones.RightForeArm, this.bones.RightHand, -armFloatX * 0.92, -0.84, 0.32 - armSwingZ);
+              // Classic wide blocky Minecraft-trailer ready arms with angled forearms
+              aimBoneToward(this.modelGroup, this.bones.LeftArm, this.bones.LeftForeArm, armFloatX, -0.78, 0.24 + armSwingZ);
+              aimBoneToward(this.modelGroup, this.bones.LeftForeArm, this.bones.LeftHand, armFloatX * 0.65, -0.45, 0.72 + armSwingZ);
+              aimBoneToward(this.modelGroup, this.bones.RightArm, this.bones.RightForeArm, -armFloatX, -0.74, 0.32 - armSwingZ);
+              aimBoneToward(this.modelGroup, this.bones.RightForeArm, this.bones.RightHand, -armFloatX * 0.55, -0.32, 0.82 - armSwingZ);
             }
           }
         }
