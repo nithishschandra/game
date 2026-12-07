@@ -3004,6 +3004,8 @@ class CitySceneController {
       { cx: 1820, cz: 615, rx: 48, rz: 14, speed: 0.41, loaf: true },
       { cx: 1425, cz: 865, rx: 46, rz: 14, speed: 0.43, loaf: false },
       { cx: 1920, cz: 865, rx: 40, rz: 16, speed: 0.37, loaf: true },
+      { cx: 895, cz: 965, rx: 32, rz: 14, speed: 0.44, loaf: false },
+      { cx: 485, cz: 1255, rx: 28, rz: 16, speed: 0.38, loaf: true },
       { cx: 6320, cz: 520, rx: 55, rz: 28, speed: 0.42, loaf: false },
       { cx: 6450, cz: 265, rx: 40, rz: 18, speed: 0.35, loaf: true }
     ];
@@ -3022,6 +3024,8 @@ class CitySceneController {
       { cx: 260, cz: 314, count: 6 },
       { cx: 455, cz: 314, count: 4 },
       { cx: 810, cz: 312, count: 6 },
+      { cx: 635, cz: 970, count: 5 },
+      { cx: 910, cz: 965, count: 5 },
       { cx: 380, cz: 1165, count: 5 },
       { cx: 6390, cz: 390, count: 5 }
     ];
@@ -3032,8 +3036,9 @@ class CitySceneController {
         const homeZ = flock.cz + Math.sin(i * 1.75) * (12 + (i % 2) * 10);
         if (!isSpotClear(homeX, homeZ)) continue;
 
-        const isDove = pIdx % 5 === 0;
+        const isDove = pIdx % 4 === 0;
         const pGrp = new THREE.Group();
+        pGrp.scale.setScalar(1.48);
         const shadow = new THREE.Mesh(aoGeo, aoMat);
         shadow.rotation.x = -Math.PI / 2;
         shadow.scale.setScalar(0.38);
@@ -3087,17 +3092,18 @@ class CitySceneController {
       }
     }
 
-    // 4. Insects: 20 Butterflies, 10 Iridescent Dragonflies over Water & 28 Fireflies
+    // 4. Insects: 24 Vivid Butterflies, 14 Iridescent Dragonflies over Water & 32 Fireflies
     const bflyColors = [0xfacc15, 0xf97316, 0x38bdf8, 0xf472b6, 0xa855f7];
     const bflyMats = bflyColors.map((hex) =>
-      new THREE.MeshStandardMaterial({ color: hex, emissive: hex, emissiveIntensity: 0.25, side: THREE.DoubleSide, roughness: 0.35 })
+      new THREE.MeshStandardMaterial({ color: hex, emissive: hex, emissiveIntensity: 0.72, side: THREE.DoubleSide, roughness: 0.3 })
     );
-    const wingPlaneGeo = new THREE.PlaneGeometry(1.7, 1.4);
+    const wingPlaneGeo = new THREE.PlaneGeometry(3.2, 2.5);
     const bflySpots = [
-      [340, 1120], [560, 1220], [600, 920], [720, 1060], [920, 1280],
-      [280, 305], [760, 305], [1350, 330], [1680, 615], [6360, 360],
-      [6520, 440], [6410, 260], [450, 1290], [640, 1340], [1260, 860],
-      [1580, 860], [6290, 470], [6600, 320], [220, 315], [910, 325]
+      [340, 1120], [560, 1220], [620, 960], [760, 955], [900, 960],
+      [720, 1060], [920, 1280], [280, 305], [760, 305], [1350, 330],
+      [1680, 615], [6360, 360], [6520, 440], [6410, 260], [450, 1290],
+      [640, 1340], [1260, 860], [1580, 860], [6290, 470], [6600, 320],
+      [220, 315], [910, 325], [840, 995], [685, 995]
     ];
     bflySpots.forEach(([bx, bz], i) => {
       const grp = new THREE.Group();
@@ -3105,53 +3111,55 @@ class CitySceneController {
       const lw = new THREE.Group();
       const lwMesh = new THREE.Mesh(wingPlaneGeo, mat);
       lwMesh.rotation.x = -Math.PI / 2;
-      lwMesh.position.x = 0.85;
+      lwMesh.position.x = 1.6;
       lw.add(lwMesh);
       const rw = new THREE.Group();
       const rwMesh = new THREE.Mesh(wingPlaneGeo, mat);
       rwMesh.rotation.x = -Math.PI / 2;
-      rwMesh.position.x = -0.85;
+      rwMesh.position.x = -1.6;
       rw.add(rwMesh);
       grp.add(lw, rw);
       dyn.add(grp);
       this.wildlifeInsects.push({ kind: 'butterfly', grp, lw, rw, cx: bx, cz: bz, phase: i * 1.42 });
     });
 
-    const dfBodyMat = new THREE.MeshStandardMaterial({ color: 0x06b6d4, emissive: 0x0891b2, emissiveIntensity: 0.35, metalness: 0.5 });
-    const dfWingMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.7, side: THREE.DoubleSide });
-    const dfWingGeo = new THREE.PlaneGeometry(2.4, 0.55);
+    const dfBodyMat = new THREE.MeshStandardMaterial({ color: 0x06b6d4, emissive: 0x22d3ee, emissiveIntensity: 0.65, metalness: 0.5 });
+    const dfWingMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.78, side: THREE.DoubleSide });
+    const dfWingGeo = new THREE.PlaneGeometry(3.8, 0.95);
     const dfSpots = [
-      [740, 1210], [820, 1260], [770, 1160], [860, 1210],
-      [600, 4690], [1150, 4700], [1800, 4680], [2350, 4710], [2950, 4690], [3600, 4700]
+      [700, 1090], [790, 1130], [870, 1085], [740, 1180], [840, 1185], [910, 1140],
+      [600, 4690], [1150, 4700], [1800, 4680], [2350, 4710], [2950, 4690], [3600, 4700],
+      [755, 1060], [815, 1150]
     ];
     dfSpots.forEach(([dx, dz], i) => {
       const grp = new THREE.Group();
-      this.addBox(grp, 0, 0, 0, 0.5, 0.5, 4.2, dfBodyMat, false, false);
+      this.addBox(grp, 0, 0, 0, 0.75, 0.75, 6.0, dfBodyMat, false, false);
       const lw = new THREE.Group();
-      lw.position.set(0, 0.35, 0.4);
+      lw.position.set(0, 0.45, 0.5);
       const lwMesh = new THREE.Mesh(dfWingGeo, dfWingMat);
       lwMesh.rotation.x = -Math.PI / 2;
-      lwMesh.position.x = 1.3;
+      lwMesh.position.x = 1.9;
       lw.add(lwMesh);
       const rw = new THREE.Group();
-      rw.position.set(0, 0.35, 0.4);
+      rw.position.set(0, 0.45, 0.5);
       const rwMesh = new THREE.Mesh(dfWingGeo, dfWingMat);
       rwMesh.rotation.x = -Math.PI / 2;
-      rwMesh.position.x = -1.3;
+      rwMesh.position.x = -1.9;
       rw.add(rwMesh);
       grp.add(lw, rw);
       dyn.add(grp);
       this.wildlifeInsects.push({ kind: 'dragonfly', grp, lw, rw, cx: dx, cz: dz, phase: i * 1.83 });
     });
 
-    const ffGeo = new THREE.SphereGeometry(0.65, 6, 6);
-    this.fireflySharedMat = new THREE.MeshBasicMaterial({ color: 0xd9f99d, transparent: true, opacity: 0.85 });
+    const ffGeo = new THREE.SphereGeometry(1.15, 8, 8);
+    this.fireflySharedMat = new THREE.MeshBasicMaterial({ color: 0xd9f99d, transparent: true, opacity: 0.9 });
     const ffSpots = [
-      [330, 1140], [490, 1220], [590, 960], [660, 1280], [760, 1130], [860, 1320],
-      [210, 315], [440, 315], [760, 310], [930, 320], [1260, 860], [1560, 860],
-      [1350, 340], [1680, 620], [6340, 350], [6480, 420], [6560, 300], [6290, 510],
-      [900, 4680], [1400, 4700], [2100, 4685], [2750, 4695], [520, 1360], [790, 990],
-      [410, 960], [1840, 865], [1490, 330], [6420, 540]
+      [330, 1140], [490, 1220], [630, 960], [740, 975], [845, 975], [925, 980],
+      [660, 1280], [760, 1130], [860, 1260], [210, 315], [440, 315], [760, 310],
+      [930, 320], [1260, 860], [1560, 860], [1350, 340], [1680, 620], [6340, 350],
+      [6480, 420], [6560, 300], [6290, 510], [900, 4680], [1400, 4700], [2100, 4685],
+      [2750, 4695], [520, 1360], [790, 990], [410, 960], [1840, 865], [1490, 330],
+      [6420, 540], [580, 1020]
     ];
     ffSpots.forEach(([fx, fz], i) => {
       const m = new THREE.Mesh(ffGeo, this.fireflySharedMat);
